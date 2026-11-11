@@ -1,0 +1,356 @@
+#include "ui.h"
+#include "ini.h"
+#include <gio/gdesktopappinfo.h>
+#include <glib-unix.h>
+#include <sys/statvfs.h>
+#include <sys/utsname.h>
+#include <sys/stat.h>
+#include <sys/file.h>
+#include <ifaddrs.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <signal.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <stdio.h>
+#include <stdarg.h>
+#include <errno.h>
+
+enum Page { HOME, DISPLAY, BRIGHTNESS, DIM, BLANK, VOLUME, KEYS, ACTIONS, BATTERY, WIFI, INFO };
+static struct {
+    bWindow *wnd;
+    GMainLoop *loop;
+    GPtrArray *rows, *apps;
+    enum Page page;
+    int selected, parent_selected, key;
+    char *shell, *audio, *status;
+} app;
+static const int times[] = {15, 30, 60, 120, 0};
+static const char *const key_names[] = {"f1", "f2", "f3", "side"};
+static const char *const key_labels[] = {"F1", "F2", "F3", "側面キー"};
+
+static const char *env_path(const char *name, const char *fallback)
+{
+    const char *value = g_getenv(name);
+    return value && *value ? value : fallback;
+}
+static char *read_value(const char *dir, const char *name)
+{
+    g_autofree char *path = g_build_filename(dir, name, NULL);
+    char *value = NULL;
+    if (!g_file_get_contents(path, &value, NULL, NULL)) return g_strdup("取得できません");
+    return g_strstrip(value);
+}
+static void row(const char *format, ...)
+{
+    va_list args; va_start(args, format);
+    g_ptr_array_add(app.rows, g_strdup_vprintf(format, args)); va_end(args);
+}
+static GKeyFile *load(const char *path)
+{
+    GKeyFile *file = g_key_file_new();
+    g_key_file_load_from_file(file, path, G_KEY_FILE_NONE, NULL);
+    return file;
+}
+static int integer(const char *path, const char *group, const char *key, int fallback)
+{
+    GKeyFile *file = load(path);
+    GError *error = NULL;
+    int n = g_key_file_get_integer(file, group, key, &error);
+    if (error) { n = fallback; g_error_free(error); }
+    g_key_file_unref(file);
+    return n;
+}
+static void message(const char *text)
+{
+    g_free(app.status); app.status = g_strdup(text);
+}
+static void reload_shell(void)
+{
+    /* The shell also reloads on the next shortcut and idle timer tick. */
+    GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+    if (!bus) return;
+    GActionGroup *actions = G_ACTION_GROUP(g_dbus_action_group_get(bus,
+        "de.abscue.obp.Bananui.Shell", "/de/abscue/obp/Bananui/Shell"));
+    g_action_group_activate_action(actions, "reload-config", NULL);
+    g_object_unref(actions); g_object_unref(bus);
+}
+static gboolean save(const char *path, const char *group, const char *key, const char *value)
+{
+    GError *error = NULL;
+    gboolean ok = ini_set(path, group, key, value, &error);
+    message(ok ? "保存しました" : "保存できません。設定ファイルを確認してください");
+    g_clear_error(&error);
+    if (ok && g_str_equal(path, app.shell)) reload_shell();
+    return ok;
+}
+static gboolean send_audio(const char *command)
+{
+    int fd = open(env_path("BANANUI_AUDIO_REQUEST", "/run/bananui/audio-request"), O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return FALSE;
+    struct stat st;
+    gboolean ok = fstat(fd, &st) == 0 && S_ISFIFO(st.st_mode) && write(fd, command, strlen(command)) == (ssize_t)strlen(command);
+    close(fd); return ok;
+}
+static char *shortcut(int key)
+{
+    GKeyFile *file = load(app.shell);
+    char *value = g_key_file_get_string(file, "shortcuts", key_names[key], NULL);
+    if (!value) value = g_key_file_get_string(file, "keys", key_names[key], NULL);
+    g_key_file_unref(file);
+    return value ? value : g_strdup(key == 0 ? "home" : "none");
+}
+static char *action_name(const char *value)
+{
+    if (g_str_equal(value, "home")) return g_strdup("ホーム");
+    if (g_str_has_prefix(value, "launch:")) {
+        GDesktopAppInfo *info = g_desktop_app_info_new(value + 7);
+        char *label = g_strdup(info ? g_app_info_get_display_name(G_APP_INFO(info)) : "未登録のアプリ");
+        g_clear_object(&info); return label;
+    }
+    return g_strdup("何もしない");
+}
+static void brightness_rows(void)
+{
+    const char *root = env_path("BANANUI_BACKLIGHT_DIR", "/sys/class/backlight");
+    GDir *dir = g_dir_open(root, 0, NULL);
+    const char *name;
+    gboolean found = FALSE;
+    while (dir && (name = g_dir_read_name(dir))) {
+        g_autofree char *base = g_build_filename(root, name, NULL);
+        g_autofree char *v = read_value(base, "brightness");
+        g_autofree char *m = read_value(base, "max_brightness");
+        int max = atoi(m);
+        if (max > 0 && !found) { row("現在の明るさ　%d %%", atoi(v) * 100 / max); found = TRUE; }
+    }
+    if (dir) g_dir_close(dir);
+    if (!found) row("バックライトを取得できません");
+    for (int n = 10; n <= 100; n += 10) row("%d %% に設定", n);
+}
+static void battery_rows(void)
+{
+    const char *root = env_path("BANANUI_POWER_SUPPLY_DIR", "/sys/class/power_supply");
+    GDir *dir = g_dir_open(root, 0, NULL);
+    const char *name; gboolean found = FALSE;
+    while (dir && (name = g_dir_read_name(dir))) {
+        g_autofree char *base = g_build_filename(root, name, NULL);
+        g_autofree char *type = read_value(base, "type");
+        g_autofree char *status = read_value(base, "status");
+        const char *jp = g_str_equal(status, "Charging") ? "充電中" : g_str_equal(status, "Discharging") ? "放電中" : g_str_equal(status, "Full") ? "満充電" : g_str_equal(status, "Not charging") ? "充電していません" : "不明";
+        if (g_ascii_strcasecmp(type, "Battery") == 0) {
+            found = TRUE;
+            g_autofree char *cap = read_value(base, "capacity");
+            g_autofree char *volt = read_value(base, "voltage_now");
+            g_autofree char *temp = read_value(base, "temp");
+            row("残量　%s%s", cap, g_ascii_isdigit(*cap) ? " %" : "");
+            if (g_ascii_isdigit(*volt)) row("電圧　%.3f V", g_ascii_strtod(volt, NULL) / 1000000.0);
+            else row("電圧　取得できません");
+            row("状態　%s", jp);
+            if (*temp == '-' || g_ascii_isdigit(*temp)) row("温度　%.1f ℃", g_ascii_strtod(temp, NULL) / 10.0);
+            else row("温度　取得できません");
+        } else if (g_str_equal(name, "smb1357")) {
+            g_autofree char *online = read_value(base, "online");
+            row("充電器　%s", g_str_equal(online, "1") ? "接続中" : g_str_equal(online, "0") ? "未接続" : "不明");
+            row("充電器の状態　%s", jp);
+        }
+    }
+    if (dir) g_dir_close(dir);
+    if (!found) row("電池情報を取得できません");
+}
+static void wifi_rows(void)
+{
+    g_autofree char *state = read_value("/sys/class/net/wlan0", "operstate");
+    row("接続状態　%s", g_str_equal(state, "up") ? "接続中" : g_str_equal(state, "down") ? "未接続" : "不明");
+    struct ifaddrs *addresses = NULL;
+    gboolean found = FALSE;
+    if (getifaddrs(&addresses) == 0) {
+        for (struct ifaddrs *a = addresses; a; a = a->ifa_next) {
+            if (a->ifa_addr && a->ifa_addr->sa_family == AF_INET && g_str_equal(a->ifa_name, "wlan0")) {
+                char addr[INET_ADDRSTRLEN];
+                if (inet_ntop(AF_INET, &((struct sockaddr_in *)a->ifa_addr)->sin_addr, addr, sizeof addr)) {
+                    row("IPv4　%s", addr); found = TRUE;
+                }
+            }
+        }
+        freeifaddrs(addresses);
+    }
+    if (!found) row("IPv4　未取得");
+    row("ネットワーク名　取得できません");
+}
+static void refresh(void)
+{
+    g_ptr_array_set_size(app.rows, 0);
+    switch (app.page) {
+    case HOME:
+        row("画面"); row("音量"); row("キー割り当て"); row("電池"); row("WiFi"); row("端末情報"); break;
+    case DISPLAY:
+        row("明るさ");
+        { int d = integer(app.shell, "power", "dim-after", 15), b = integer(app.shell, "power", "blank-after", 30);
+          if (d) row("暗くするまで　%d 秒", d); else row("暗くする　しない");
+          if (b) row("消灯するまで　%d 秒", b); else row("消灯する　しない"); }
+        break;
+    case BRIGHTNESS: brightness_rows(); break;
+    case DIM: case BLANK:
+        for (guint i = 0; i < G_N_ELEMENTS(times); i++) {
+            if (times[i]) row("%d 秒", times[i]); else row("しない");
+        } break;
+    case VOLUME: {
+        int n = CLAMP(integer(app.audio, "volume", "master", 5), 0, 10);
+        GKeyFile *file = load(app.audio);
+        gboolean muted = g_key_file_get_boolean(file, "volume", "muted", NULL);
+        g_key_file_unref(file);
+        row("全体の音量　%d / 10", n); row("ミュート　%s", muted ? "入" : "切"); break;
+    }
+    case KEYS:
+        for (int i = 0; i < 4; i++) {
+            g_autofree char *value = shortcut(i); g_autofree char *label = action_name(value);
+            row("%s\n%s", key_labels[i], label);
+        } break;
+    case ACTIONS:
+        row("ホーム"); row("何もしない");
+        for (guint i = 0; i < app.apps->len; i++) row("%s", g_app_info_get_display_name(g_ptr_array_index(app.apps, i)));
+        break;
+    case BATTERY: battery_rows(); break;
+    case WIFI: wifi_rows(); break;
+    case INFO: {
+        struct utsname u; struct statvfs fs;
+        if (uname(&u) == 0) row("カーネル\n%s", u.release);
+        row("設定　0.1.0"); row("bananui　2.0.0"); row("シェル　0.2.0");
+        if (statvfs("/", &fs) == 0) row("空き容量（/）\n%.1f GiB", (double)fs.f_bavail * fs.f_frsize / (1024.0 * 1024 * 1024));
+        else row("空き容量　取得できません");
+        break;
+    }
+    }
+    app.selected = CLAMP(app.selected, 0, MAX(0, (int)app.rows->len - 1));
+    bRequestFrame(app.wnd);
+}
+static void set_brightness(int percent)
+{
+    g_autofree char *control = g_build_filename(g_get_user_runtime_dir(), "brightness.control.lock", NULL);
+    int lock = open(control, O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+    if (lock < 0 || flock(lock, LOCK_EX) < 0) {
+        if (lock >= 0) close(lock);
+        message("明るさを変更できません"); return;
+    }
+    const char *root = env_path("BANANUI_BACKLIGHT_DIR", "/sys/class/backlight");
+    GDir *dir = g_dir_open(root, 0, NULL);
+    const char *name; gboolean changed = FALSE, failed = FALSE;
+    g_autofree char *journal = g_build_filename(g_get_user_runtime_dir(), "brightness.orig", NULL);
+    while (dir && (name = g_dir_read_name(dir))) {
+        g_autofree char *base = g_build_filename(root, name, NULL);
+        g_autofree char *max = read_value(base, "max_brightness");
+        g_autofree char *path = g_build_filename(base, "brightness", NULL);
+        int n = atoi(max);
+        if (n <= 0) continue;
+        g_autofree char *value = g_strdup_printf("%d", MAX(1, (int)((gint64)n * percent / 100)));
+        GKeyFile *file = load(journal);
+        gboolean pending = g_key_file_has_key(file, "brightness", path, NULL);
+        g_key_file_unref(file);
+        /* Update recovery data before sysfs; the shell reloads it before restoring. */
+        if (pending && !ini_set(journal, "brightness", path, value, NULL)) { failed = TRUE; continue; }
+        FILE *out = fopen(path, "w");
+        gboolean ok = out && fputs(value, out) >= 0;
+        if (out && fclose(out) != 0) ok = FALSE;
+        if (ok) changed = TRUE; else failed = TRUE;
+    }
+    if (dir) g_dir_close(dir);
+    close(lock);
+    message(changed && !failed ? "明るさを変更しました" : "明るさを変更できません");
+}
+static void open_page(enum Page page)
+{
+    app.page = page; app.selected = 0; message(""); refresh();
+}
+static int keydown(void *param, void *data)
+{
+    bKeyEvent *event = param;
+    xkb_keysym_t sym = event->sym;
+    if (sym == BANANUI_KEY_EndCall) { g_main_loop_quit(app.loop); return 0; }
+    if (sym == BANANUI_KEY_Back || sym == XKB_KEY_Escape) {
+        if (app.page == HOME) g_main_loop_quit(app.loop);
+        else if (app.page == ACTIONS) { open_page(KEYS); app.selected = app.key; }
+        else if (app.page == BRIGHTNESS || app.page == DIM || app.page == BLANK) { int n = app.page == DIM ? 1 : app.page == BLANK ? 2 : 0; open_page(DISPLAY); app.selected = n; }
+        else { int n = app.parent_selected; open_page(HOME); app.selected = n; }
+    } else if (sym == XKB_KEY_Up) app.selected = MAX(0, app.selected - 1);
+    else if (sym == XKB_KEY_Down) app.selected = MIN((int)app.rows->len - 1, app.selected + 1);
+    else if (sym == XKB_KEY_Return || sym == XKB_KEY_Left || sym == XKB_KEY_Right) {
+        int n = app.selected;
+        if (app.page == HOME && sym == XKB_KEY_Return) {
+            static const enum Page pages[] = {DISPLAY, VOLUME, KEYS, BATTERY, WIFI, INFO};
+            app.parent_selected = n; open_page(pages[n]);
+        } else if (app.page == DISPLAY && sym == XKB_KEY_Return) open_page(n == 0 ? BRIGHTNESS : n == 1 ? DIM : BLANK);
+        else if (app.page == BRIGHTNESS && sym == XKB_KEY_Return && n > 0) set_brightness(n * 10);
+        else if ((app.page == DIM || app.page == BLANK) && sym == XKB_KEY_Return) {
+            g_autofree char *v = g_strdup_printf("%d", times[n]);
+            if (save(app.shell, "power", app.page == DIM ? "dim-after" : "blank-after", v)) { app.page = DISPLAY; app.selected = 0; }
+        } else if (app.page == VOLUME) {
+            int v = CLAMP(integer(app.audio, "volume", "master", 5), 0, 10);
+            GKeyFile *file = load(app.audio);
+            gboolean muted = g_key_file_get_boolean(file, "volume", "muted", NULL);
+            g_key_file_unref(file);
+            if (n == 0) v = CLAMP(v + (sym == XKB_KEY_Left ? -1 : 1), 0, 10);
+            else muted = !muted;
+            g_autofree char *value = g_strdup_printf("%d", v);
+            const char *keys[] = {"master", "muted"};
+            const char *values[] = {value, muted ? "true" : "false"};
+            GError *error = NULL;
+            if (ini_set_many(app.audio, "volume", keys, values, 2, &error)) {
+                g_autofree char *command = n == 0 ? g_strdup_printf("volume %d\n", v) : g_strdup_printf("mute %d\n", muted);
+                message(send_audio(command) ? "音量を変更しました" : "次回起動時に反映");
+            } else { message("保存できません。設定ファイルを確認してください"); g_clear_error(&error); }
+        } else if (app.page == KEYS && sym == XKB_KEY_Return) { app.key = n; open_page(ACTIONS); }
+        else if (app.page == ACTIONS && sym == XKB_KEY_Return) {
+            g_autofree char *value = n < 2 ? g_strdup(n == 0 ? "home" : "none") :
+                g_strconcat("launch:", g_app_info_get_id(g_ptr_array_index(app.apps, n - 2)), NULL);
+            if (save(app.shell, "shortcuts", key_names[app.key], value)) { app.page = KEYS; app.selected = app.key; }
+        }
+        refresh();
+    }
+    bRequestFrame(app.wnd);
+    return 0;
+}
+static int render(void *param, void *data)
+{
+    static const char *const titles[] = {"設定", "画面", "明るさ", "暗くするまで", "消灯するまで", "音量", "キー割り当て", "割り当てる動作", "電池", "WiFi", "端末情報"};
+    ui_background(app.wnd, titles[app.page], app.page == VOLUME ? "← → 変更　戻る：上の画面" : "↑↓ 選択　決定：OK　戻る：上へ");
+    ui_list(app.wnd, app.rows, app.selected, app.status);
+    return 1;
+}
+static gboolean tick(gpointer data)
+{
+    if (app.wnd->closing) { g_main_loop_quit(app.loop); return G_SOURCE_CONTINUE; }
+    if (app.page == BATTERY || app.page == WIFI || app.page == INFO) refresh();
+    return G_SOURCE_CONTINUE;
+}
+static gboolean stop(gpointer data) { g_main_loop_quit(app.loop); return G_SOURCE_REMOVE; }
+static gint compare_apps(gconstpointer a, gconstpointer b)
+{
+    return g_utf8_collate(g_app_info_get_display_name(*(GAppInfo *const *)a), g_app_info_get_display_name(*(GAppInfo *const *)b));
+}
+int main(void)
+{
+    signal(SIGPIPE, SIG_IGN);
+    app.loop = g_main_loop_new(NULL, FALSE);
+    app.rows = g_ptr_array_new_with_free_func(g_free);
+    app.apps = g_ptr_array_new_with_free_func(g_object_unref);
+    GList *apps = g_app_info_get_all();
+    for (GList *it = apps; it; it = it->next)
+        if (g_app_info_should_show(it->data) && g_app_info_get_id(it->data)) g_ptr_array_add(app.apps, g_object_ref(it->data));
+    g_list_free_full(apps, g_object_unref);
+    g_ptr_array_sort(app.apps, compare_apps);
+    char *user = g_build_filename(g_get_user_config_dir(), "bananui", "shell.ini", NULL);
+    app.shell = g_file_test(user, G_FILE_TEST_EXISTS) ? user : g_strdup("/etc/bananui/shell.ini");
+    if (app.shell != user) g_free(user);
+    app.audio = g_strdup(env_path("BANANUI_AUDIO_CONFIG", "/etc/bananui/audio.ini"));
+    app.wnd = bCreateWindow("設定", "kyf31-settings");
+    if (!app.wnd) return 1;
+    bRegisterEventHandler(&app.wnd->keydown, keydown, NULL);
+    bRegisterEventHandler(&app.wnd->redraw, render, NULL);
+    guint timer = g_timeout_add_seconds(3, tick, NULL);
+    g_unix_signal_add(SIGTERM, stop, NULL); g_unix_signal_add(SIGINT, stop, NULL);
+    open_page(HOME); g_main_loop_run(app.loop);
+    g_source_remove(timer); bDestroyWindow(app.wnd);
+    g_main_loop_unref(app.loop); g_ptr_array_unref(app.rows); g_ptr_array_unref(app.apps);
+    g_free(app.shell); g_free(app.audio); g_free(app.status);
+    return 0;
+}

@@ -16,7 +16,7 @@
 #include <stdarg.h>
 #include <errno.h>
 
-enum Page { HOME, DISPLAY, BRIGHTNESS, DIM, BLANK, VOLUME, KEYS, ACTIONS, BATTERY, WIFI, INFO };
+enum Page { HOME, DISPLAY, BRIGHTNESS, DIM, BLANK, VOLUME, KEYS, ACTIONS, BATTERY, WIFI, INFO, SLEEP, SLEEP_LID, SLEEP_IDLE };
 static struct {
     bWindow *wnd;
     GMainLoop *loop;
@@ -26,6 +26,9 @@ static struct {
     char *shell, *audio, *status;
 } app;
 static const int times[] = {15, 30, 60, 120, 0};
+/* System sleep (suspend-to-idle): seconds after closing, and after the display goes off */
+static const int lid_times[] = {10, 30, 60, 0};
+static const int idle_times[] = {60, 300, 600, 1800, 0};
 static const char *const key_names[] = {"f1", "f2", "f3", "side"};
 static const char *const key_labels[] = {"F1", "F2", "F3", "側面キー"};
 
@@ -182,13 +185,26 @@ static void refresh(void)
     g_ptr_array_set_size(app.rows, 0);
     switch (app.page) {
     case HOME:
-        row("画面"); row("音量"); row("キー割り当て"); row("電池"); row("WiFi"); row("端末情報"); break;
+        row("画面"); row("スリープ"); row("音量"); row("キー割り当て"); row("電池"); row("WiFi"); row("端末情報"); break;
     case DISPLAY:
         row("明るさ");
         { int d = integer(app.shell, "power", "dim-after", 15), b = integer(app.shell, "power", "blank-after", 30);
           if (d) row("暗くするまで　%d 秒", d); else row("暗くする　しない");
           if (b) row("消灯するまで　%d 秒", b); else row("消灯する　しない"); }
         break;
+    case SLEEP:
+        { int l = integer(app.shell, "power", "suspend-on-close", 10), b = integer(app.shell, "power", "suspend-after-blank", 60);
+          if (l) row("閉じてから　%d 秒後", l); else row("閉じたとき　しない");
+          if (b) row("消灯してから　%d 分後", b / 60); else row("消灯したとき　しない"); }
+        break;
+    case SLEEP_LID:
+        for (guint i = 0; i < G_N_ELEMENTS(lid_times); i++) {
+            if (lid_times[i]) row("%d 秒後", lid_times[i]); else row("しない");
+        } break;
+    case SLEEP_IDLE:
+        for (guint i = 0; i < G_N_ELEMENTS(idle_times); i++) {
+            if (idle_times[i]) row("%d 分後", idle_times[i] / 60); else row("しない");
+        } break;
     case BRIGHTNESS: brightness_rows(); break;
     case DIM: case BLANK:
         for (guint i = 0; i < G_N_ELEMENTS(times); i++) {
@@ -270,15 +286,22 @@ static int keydown(void *param, void *data)
         if (app.page == HOME) g_main_loop_quit(app.loop);
         else if (app.page == ACTIONS) { open_page(KEYS); app.selected = app.key; }
         else if (app.page == BRIGHTNESS || app.page == DIM || app.page == BLANK) { int n = app.page == DIM ? 1 : app.page == BLANK ? 2 : 0; open_page(DISPLAY); app.selected = n; }
+        else if (app.page == SLEEP_LID || app.page == SLEEP_IDLE) { int n = app.page == SLEEP_IDLE; open_page(SLEEP); app.selected = n; }
         else { int n = app.parent_selected; open_page(HOME); app.selected = n; }
     } else if (sym == XKB_KEY_Up) app.selected = MAX(0, app.selected - 1);
     else if (sym == XKB_KEY_Down) app.selected = MIN((int)app.rows->len - 1, app.selected + 1);
     else if (sym == XKB_KEY_Return || sym == XKB_KEY_Left || sym == XKB_KEY_Right) {
         int n = app.selected;
         if (app.page == HOME && sym == XKB_KEY_Return) {
-            static const enum Page pages[] = {DISPLAY, VOLUME, KEYS, BATTERY, WIFI, INFO};
+            static const enum Page pages[] = {DISPLAY, SLEEP, VOLUME, KEYS, BATTERY, WIFI, INFO};
             app.parent_selected = n; open_page(pages[n]);
         } else if (app.page == DISPLAY && sym == XKB_KEY_Return) open_page(n == 0 ? BRIGHTNESS : n == 1 ? DIM : BLANK);
+        else if (app.page == SLEEP && sym == XKB_KEY_Return) open_page(n == 0 ? SLEEP_LID : SLEEP_IDLE);
+        else if ((app.page == SLEEP_LID || app.page == SLEEP_IDLE) && sym == XKB_KEY_Return) {
+            gboolean lid = app.page == SLEEP_LID;
+            g_autofree char *v = g_strdup_printf("%d", lid ? lid_times[n] : idle_times[n]);
+            if (save(app.shell, "power", lid ? "suspend-on-close" : "suspend-after-blank", v)) { app.page = SLEEP; app.selected = lid ? 0 : 1; }
+        }
         else if (app.page == BRIGHTNESS && sym == XKB_KEY_Return && n > 0) set_brightness(n * 10);
         else if ((app.page == DIM || app.page == BLANK) && sym == XKB_KEY_Return) {
             g_autofree char *v = g_strdup_printf("%d", times[n]);
@@ -311,7 +334,7 @@ static int keydown(void *param, void *data)
 }
 static int render(void *param, void *data)
 {
-    static const char *const titles[] = {"設定", "画面", "明るさ", "暗くするまで", "消灯するまで", "音量", "キー割り当て", "割り当てる動作", "電池", "WiFi", "端末情報"};
+    static const char *const titles[] = {"設定", "画面", "明るさ", "暗くするまで", "消灯するまで", "音量", "キー割り当て", "割り当てる動作", "電池", "WiFi", "端末情報", "スリープ", "閉じたらスリープ", "消灯後にスリープ"};
     ui_background(app.wnd, titles[app.page], app.page == VOLUME ? "← → 変更　戻る：上の画面" : "↑↓ 選択　決定：OK　戻る：上へ");
     ui_list(app.wnd, app.rows, app.selected, app.status);
     return 1;

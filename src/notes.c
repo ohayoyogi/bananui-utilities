@@ -16,16 +16,27 @@ typedef struct {
   BuDraft *draft;
   Screen screen;
   Action action;
-  guint selected, choice, deferred, draft_timer, poll, term, interrupt;
+  guint selected, choice, deferred, draft_timer, message_timer, term, interrupt;
   gboolean loading, draft_blocked, failed;
   char *message, *directory;
   gint64 message_until;
 } App;
 
+static gboolean message_expired(gpointer data)
+{
+  App *app = data;
+  app->message_timer = 0;
+  g_clear_pointer(&app->message, g_free);
+  if (app->window) bRequestFrame(app->window);
+  return G_SOURCE_REMOVE;
+}
+
 static void message(App *app, const char *value)
 {
   g_free(app->message); app->message = g_strdup(value);
   app->message_until = g_get_monotonic_time() + 5 * G_USEC_PER_SEC;
+  if (app->message_timer) g_source_remove(app->message_timer);
+  app->message_timer = g_timeout_add_seconds(5, message_expired, app);
   if (app->window) bRequestFrame(app->window);
 }
 
@@ -295,14 +306,11 @@ static int render(void *event, void *data)
   return 1;
 }
 
-static gboolean poll(gpointer data)
+/* The shell asked the window to close (EndCall): save and quit. */
+static int close_requested(void *param, void *data)
 {
-  App *app = data;
-  if (app->window->closing) queue(app, QUIT);
-  if (app->message && g_get_monotonic_time() >= app->message_until) {
-    g_clear_pointer(&app->message, g_free); bRequestFrame(app->window);
-  }
-  return G_SOURCE_CONTINUE;
+  queue(data, QUIT);
+  return 1;
 }
 
 static gboolean terminate(gpointer data) { queue(data, QUIT); return G_SOURCE_CONTINUE; }
@@ -339,7 +347,7 @@ static void activate(GApplication *application, App *app)
     app->draft_blocked = !g_file_move(old_file, new_file, G_FILE_COPY_NONE, NULL, NULL, NULL, NULL);
     message(app, app->draft_blocked ? "下書きを読み込めません。保存先を確認してください" : "読み込めない下書きを退避しました");
   } else if (app->draft) { show(app, EDIT); message(app, "編集中の下書きを復元しました"); }
-  app->poll = g_timeout_add(100, poll, app);
+  bRegisterEventHandler(&app->window->closereq, close_requested, app);
   bRequestFrame(app->window);
 }
 
@@ -361,7 +369,7 @@ int main(int argc, char **argv)
   int status = g_application_run(app.application, argc, argv);
   if (app.deferred) g_source_remove(app.deferred);
   if (app.draft_timer) g_source_remove(app.draft_timer);
-  if (app.poll) g_source_remove(app.poll);
+  if (app.message_timer) g_source_remove(app.message_timer);
   g_source_remove(app.term); g_source_remove(app.interrupt);
   if (app.editor) {
     app.loading = TRUE;

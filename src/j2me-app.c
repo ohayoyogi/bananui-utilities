@@ -9,7 +9,7 @@ typedef enum { NONE, LIST_OP, INSTALL_OP, REMOVE_OP, RUN_OP } Op;
 typedef struct {
   GApplication *application; bWindow *window; BuJ2meConfig config;
   GPtrArray *suites; GSubprocess *child; Page page; Op op;
-  guint selected, midlet, timeout, shutdown_timeout, poll, term, interrupt;
+  guint selected, midlet, timeout, shutdown_timeout, term, interrupt;
   char *jar, *message, *active_suite; gboolean failed, timed_out, closing_requested;
 } App;
 
@@ -20,6 +20,7 @@ static void open_jar(App *a);
 static gboolean shutdown_force_cb(gpointer data);
 static int draw(void *event, void *data);
 static int key(void *event, void *data);
+static int close_requested(void *param, void *data);
 
 static void create_window(App *a)
 {
@@ -28,6 +29,7 @@ static void create_window(App *a)
   if (!a->window) { a->failed = TRUE; g_application_quit(a->application); return; }
   bRegisterEventHandler(&a->window->redraw, draw, a);
   bRegisterEventHandler(&a->window->keydown, key, a);
+  bRegisterEventHandler(&a->window->closereq, close_requested, a);
   bRequestFrame(a->window);
 }
 
@@ -96,7 +98,8 @@ static void finished(App *a, const char *out, const char *err, gboolean ok)
 
 static gboolean timeout_cb(gpointer data) { App *a = data; a->timeout = 0; a->timed_out = TRUE; if (a->child) g_subprocess_force_exit(a->child); return G_SOURCE_REMOVE; }
 static gboolean shutdown_force_cb(gpointer data) { App *a = data; a->shutdown_timeout = 0; if (a->child) g_subprocess_force_exit(a->child); return G_SOURCE_REMOVE; }
-static gboolean window_tick(gpointer data) { App *a = data; if (a->window && a->window->closing) request_shutdown(a); return G_SOURCE_CONTINUE; }
+/* The shell asked the window to close (EndCall): end a running MIDlet, then quit. */
+static int close_requested(void *param, void *data) { request_shutdown(data); return 1; }
 static void communicated(GObject *src, GAsyncResult *res, gpointer data)
 {
   App *a = data; g_autofree char *out = NULL, *errout = NULL; g_autoptr(GError) e = NULL;
@@ -252,7 +255,6 @@ static void activate(GApplication *app, App *a)
   create_window(a);
   if (!a->window) return;
   g_application_hold(app);
-  a->poll = g_timeout_add(100, window_tick, a);
   if (configured) {
     if (a->jar) open_jar(a);
     else refresh(a);
@@ -292,7 +294,6 @@ int main(int argc, char **argv)
   int status = g_application_run(a.application, argc, argv);
   if (a.timeout) g_source_remove(a.timeout);
   if (a.shutdown_timeout) g_source_remove(a.shutdown_timeout);
-  if (a.poll) g_source_remove(a.poll);
   if (a.term) g_source_remove(a.term);
   if (a.interrupt) g_source_remove(a.interrupt);
   if (a.child) { g_subprocess_force_exit(a.child); g_object_unref(a.child); }

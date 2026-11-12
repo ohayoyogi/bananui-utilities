@@ -14,7 +14,7 @@ typedef struct {
   GPtrArray *roots, *entries; BuFiles *files, *clipboard; char *clipboard_name;
   GSubprocess *handoff; GCancellable *handoff_cancel;
   char *root_option, *sd_option, *message, *text, *edit_name;
-  Screen screen; Action action; guint root_index, selected, menu_index, deferred, poll, term, interrupt, handoff_timeout, handoff_close;
+  Screen screen; Action action; guint root_index, selected, menu_index, deferred, message_timer, term, interrupt, handoff_timeout, handoff_close;
   gboolean move, rename, pick_j2me, closing; gint64 message_until; int text_offset, text_height;
   cairo_surface_t *image; guint32 *image_pixels;
 } App;
@@ -24,8 +24,21 @@ static const Action menu_actions[] = { OPEN, RENAME, COPY, CUT, PASTE, MKDIR, AS
 static void root_free(gpointer data) { Root *root = data; g_free(root->label); g_free(root->path); g_free(root); }
 static BuFileEntry *selected(App *app)
 { return app->entries && app->selected < app->entries->len ? g_ptr_array_index(app->entries, app->selected) : NULL; }
+static gboolean message_expired(gpointer data)
+{
+  App *app = data;
+  app->message_timer = 0;
+  g_clear_pointer(&app->message, g_free);
+  if (app->window) bRequestFrame(app->window);
+  return G_SOURCE_REMOVE;
+}
 static void message(App *app, const char *text)
-{ g_free(app->message); app->message = g_strdup(text); app->message_until = g_get_monotonic_time() + 5 * G_USEC_PER_SEC; if (app->window) bRequestFrame(app->window); }
+{
+  g_free(app->message); app->message = g_strdup(text); app->message_until = g_get_monotonic_time() + 5 * G_USEC_PER_SEC;
+  if (app->message_timer) g_source_remove(app->message_timer);
+  app->message_timer = g_timeout_add_seconds(5, message_expired, app);
+  if (app->window) bRequestFrame(app->window);
+}
 static void show(App *app, Screen screen)
 {
   if (app->screen == EDIT_NAME) bUnfocusCard(app->window, app->editor);
@@ -335,12 +348,11 @@ static int render(void *event, void *data)
   if (app->message) { cairo_set_source_rgb(cr, 1, .82, .48); bu_ui_text(cr, app->message, 10, window->height - 64, window->width - 20, 11, FALSE, PANGO_ALIGN_CENTER, 2); }
   return 1;
 }
-static gboolean tick(gpointer data)
+/* The shell asked the window to close (EndCall): quit at once. */
+static int close_requested(void *param, void *data)
 {
-  App *app = data;
-  if (app->window->closing) queue(app, QUIT);
-  if (app->message && g_get_monotonic_time() >= app->message_until) { g_clear_pointer(&app->message, g_free); bRequestFrame(app->window); }
-  return G_SOURCE_CONTINUE;
+  queue(data, QUIT);
+  return 1;
 }
 static gboolean terminate(gpointer data) { queue(data, QUIT); return G_SOURCE_CONTINUE; }
 static void activate(GApplication *application, App *app)
@@ -359,7 +371,7 @@ static void activate(GApplication *application, App *app)
   bAddBox(app->editor->box, app->input->box);
   bRegisterEventHandler(&app->window->keydown, keydown, app);
   bRegisterEventHandler(&app->window->redraw, render, app);
-  app->poll = g_timeout_add(100, tick, app);
+  bRegisterEventHandler(&app->window->closereq, close_requested, app);
   bRequestFrame(app->window);
 }
 static gint options(GApplication *application, GVariantDict *options, App *app)
@@ -383,7 +395,7 @@ int main(int argc, char **argv)
   app.term = g_unix_signal_add(SIGTERM, terminate, &app); app.interrupt = g_unix_signal_add(SIGINT, terminate, &app);
   int result = g_application_run(app.application, argc, argv);
   if (app.deferred) g_source_remove(app.deferred);
-  if (app.poll) g_source_remove(app.poll);
+  if (app.message_timer) g_source_remove(app.message_timer);
   if (app.handoff_timeout) g_source_remove(app.handoff_timeout);
   if (app.handoff_close) g_source_remove(app.handoff_close);
   g_source_remove(app.term); g_source_remove(app.interrupt);

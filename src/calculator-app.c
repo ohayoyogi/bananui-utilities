@@ -3,7 +3,7 @@
 #include "ui.h"
 #include <glib-unix.h>
 
-typedef struct { GApplication *application; bWindow *window; BuCalculator calculator; guint poll, term, interrupt; } App;
+typedef struct { GApplication *application; bWindow *window; BuCalculator calculator; guint term, interrupt; } App;
 
 static int render(void *event, void *data)
 {
@@ -53,11 +53,12 @@ static int keydown(void *event, void *data)
 }
 
 static gboolean quit_app(gpointer data) { App *app = data; g_application_quit(app->application); return G_SOURCE_CONTINUE; }
-static gboolean closed(gpointer data)
+/* The shell asked the window to close (EndCall): quit at once. */
+static int close_requested(void *param, void *data)
 {
   App *app = data;
-  if (app->window->closing) g_application_quit(app->application);
-  return G_SOURCE_CONTINUE;
+  g_application_quit(app->application);
+  return 1;
 }
 
 static void activate(GApplication *application, App *app)
@@ -69,7 +70,7 @@ static void activate(GApplication *application, App *app)
   bRegisterEventHandler(&app->window->redraw, render, app);
   bRegisterEventHandler(&app->window->keydown, keydown, app);
   bu_calculator_clear(&app->calculator);
-  app->poll = g_timeout_add(100, closed, app);
+  bRegisterEventHandler(&app->window->closereq, close_requested, app);
   bRequestFrame(app->window);
 }
 
@@ -81,7 +82,6 @@ int main(int argc, char **argv)
   app.term = g_unix_signal_add(SIGTERM, quit_app, &app);
   app.interrupt = g_unix_signal_add(SIGINT, quit_app, &app);
   int status = g_application_run(app.application, argc, argv);
-  if (app.poll) g_source_remove(app.poll);
   g_source_remove(app.term); g_source_remove(app.interrupt);
   if (app.window) bDestroyWindow(app.window);
   g_object_unref(app.application);

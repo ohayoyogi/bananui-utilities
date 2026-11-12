@@ -106,6 +106,7 @@ static char *shortcut(int key)
 static char *action_name(const char *value)
 {
     if (g_str_equal(value, "home")) return g_strdup("ホーム");
+    if (g_str_equal(value, "switcher")) return g_strdup("アプリ切替");
     if (g_str_has_prefix(value, "launch:")) {
         GDesktopAppInfo *info = g_desktop_app_info_new(value + 7);
         char *label = g_strdup(info ? g_app_info_get_display_name(G_APP_INFO(info)) : "未登録のアプリ");
@@ -223,7 +224,7 @@ static void refresh(void)
             row("%s\n%s", key_labels[i], label);
         } break;
     case ACTIONS:
-        row("ホーム"); row("何もしない");
+        row("ホーム"); row("アプリ切替"); row("何もしない");
         for (guint i = 0; i < app.apps->len; i++) row("%s", g_app_info_get_display_name(g_ptr_array_index(app.apps, i)));
         break;
     case BATTERY: battery_rows(); break;
@@ -323,8 +324,9 @@ static int keydown(void *param, void *data)
             } else { message("保存できません。設定ファイルを確認してください"); g_clear_error(&error); }
         } else if (app.page == KEYS && sym == XKB_KEY_Return) { app.key = n; open_page(ACTIONS); }
         else if (app.page == ACTIONS && sym == XKB_KEY_Return) {
-            g_autofree char *value = n < 2 ? g_strdup(n == 0 ? "home" : "none") :
-                g_strconcat("launch:", g_app_info_get_id(g_ptr_array_index(app.apps, n - 2)), NULL);
+            static const char *const fixed[] = { "home", "switcher", "none" };
+            g_autofree char *value = n < 3 ? g_strdup(fixed[n]) :
+                g_strconcat("launch:", g_app_info_get_id(g_ptr_array_index(app.apps, n - 3)), NULL);
             if (save(app.shell, "shortcuts", key_names[app.key], value)) { app.page = KEYS; app.selected = app.key; }
         }
         refresh();
@@ -339,9 +341,14 @@ static int render(void *param, void *data)
     ui_list(app.wnd, app.rows, app.selected, app.status);
     return 1;
 }
+/* The shell asks the window to close (EndCall ends the app): quit at once. */
+static int close_requested(void *param, void *data)
+{
+    g_main_loop_quit(app.loop);
+    return 1;
+}
 static gboolean tick(gpointer data)
 {
-    if (app.wnd->closing) { g_main_loop_quit(app.loop); return G_SOURCE_CONTINUE; }
     if (app.page == BATTERY || app.page == WIFI || app.page == INFO) refresh();
     return G_SOURCE_CONTINUE;
 }
@@ -369,6 +376,7 @@ int main(void)
     if (!app.wnd) return 1;
     bRegisterEventHandler(&app.wnd->keydown, keydown, NULL);
     bRegisterEventHandler(&app.wnd->redraw, render, NULL);
+    bRegisterEventHandler(&app.wnd->closereq, close_requested, NULL);
     guint timer = g_timeout_add_seconds(3, tick, NULL);
     g_unix_signal_add(SIGTERM, stop, NULL); g_unix_signal_add(SIGINT, stop, NULL);
     open_page(HOME); g_main_loop_run(app.loop);

@@ -16,7 +16,7 @@
 #include <stdarg.h>
 #include <errno.h>
 
-enum Page { HOME, DISPLAY, BRIGHTNESS, DIM, BLANK, VOLUME, KEYS, ACTIONS, BATTERY, WIFI, INFO, SLEEP, SLEEP_LID, SLEEP_IDLE };
+enum Page { HOME, DISPLAY, BRIGHTNESS, DIM, BLANK, VOLUME, KEYS, ACTIONS, BATTERY, WIFI, INFO, SLEEP, SLEEP_LID, SLEEP_IDLE, SCALE };
 static struct {
     bWindow *wnd;
     GMainLoop *loop;
@@ -29,6 +29,11 @@ static const int times[] = {15, 30, 60, 120, 0};
 /* System sleep (suspend-to-idle): seconds after closing, and after the display goes off */
 static const int lid_times[] = {10, 30, 60, 0};
 static const int idle_times[] = {60, 300, 600, 1800, 0};
+/* Output scale ([display] scale= in the system shell.ini, read by the UI launcher
+ * when the UI starts): 2 lays the UI out 240 wide, as bananui is designed for. */
+static const char *const scales[] = {"1.75", "2", "2.25", "2.5"};
+static const char *const scale_labels[] = {"小さめ（1.75 倍）", "標準（2 倍）", "大きめ（2.25 倍）", "特大（2.5 倍）"};
+#define SYSTEM_SHELL_INI "/etc/bananui/shell.ini"
 static const char *const key_names[] = {"f1", "f2", "f3", "side"};
 static const char *const key_labels[] = {"F1", "F2", "F3", "側面キー"};
 
@@ -86,6 +91,38 @@ static gboolean save(const char *path, const char *group, const char *key, const
     g_clear_error(&error);
     if (ok && g_str_equal(path, app.shell)) reload_shell();
     return ok;
+}
+static char *current_scale(void)
+{
+    GKeyFile *file = load(SYSTEM_SHELL_INI);
+    char *value = g_key_file_get_string(file, "display", "scale", NULL);
+    g_key_file_unref(file);
+    return value ? g_strstrip(value) : g_strdup("2");
+}
+static const char *scale_label(const char *value)
+{
+    for (guint i = 0; i < G_N_ELEMENTS(scales); i++)
+        if (g_ascii_strtod(value, NULL) == g_ascii_strtod(scales[i], NULL)) return scale_labels[i];
+    return NULL;
+}
+/* The scale only applies when the compositor starts: end the shell (the UI
+ * launcher starts it again) after this app has quit, so it is not killed with it. */
+static void refresh(void);
+static gboolean restart_ui(gpointer data)
+{
+    GDir *dir = g_dir_open("/proc", 0, NULL);
+    const char *name; gboolean sent = FALSE;
+    while (dir && (name = g_dir_read_name(dir))) {
+        if (!g_ascii_isdigit(*name)) continue;
+        g_autofree char *path = g_build_filename("/proc", name, "comm", NULL);
+        g_autofree char *comm = NULL;
+        if (g_file_get_contents(path, &comm, NULL, NULL) && g_str_equal(g_strstrip(comm), "bananui-shell"))
+            sent = kill(atoi(name), SIGTERM) == 0 || sent;
+    }
+    if (dir) g_dir_close(dir);
+    if (!sent) { message("再起動できません。電源を入れ直すと反映されます"); refresh(); return G_SOURCE_REMOVE; }
+    g_main_loop_quit(app.loop);
+    return G_SOURCE_REMOVE;
 }
 static gboolean send_audio(const char *command)
 {
@@ -189,6 +226,8 @@ static void refresh(void)
         row("画面"); row("スリープ"); row("音量"); row("キー割り当て"); row("電池"); row("WiFi"); row("端末情報"); break;
     case DISPLAY:
         row("明るさ");
+        { g_autofree char *v = current_scale(); const char *label = scale_label(v);
+          if (label) row("表示の大きさ　%s", label); else row("表示の大きさ　%s 倍", v); }
         { int d = integer(app.shell, "power", "dim-after", 15), b = integer(app.shell, "power", "blank-after", 30);
           if (d) row("暗くするまで　%d 秒", d); else row("暗くする　しない");
           if (b) row("消灯するまで　%d 秒", b); else row("消灯する　しない"); }
@@ -206,6 +245,12 @@ static void refresh(void)
         for (guint i = 0; i < G_N_ELEMENTS(idle_times); i++) {
             if (idle_times[i]) row("%d 分後", idle_times[i] / 60); else row("しない");
         } break;
+    case SCALE: {
+        g_autofree char *v = current_scale();
+        for (guint i = 0; i < G_N_ELEMENTS(scales); i++)
+            row("%s%s", scale_labels[i], g_ascii_strtod(v, NULL) == g_ascii_strtod(scales[i], NULL) ? "　✓" : "");
+        break;
+    }
     case BRIGHTNESS: brightness_rows(); break;
     case DIM: case BLANK:
         for (guint i = 0; i < G_N_ELEMENTS(times); i++) {
@@ -286,7 +331,7 @@ static int keydown(void *param, void *data)
     if (sym == BANANUI_KEY_Back || sym == XKB_KEY_Escape) {
         if (app.page == HOME) g_main_loop_quit(app.loop);
         else if (app.page == ACTIONS) { open_page(KEYS); app.selected = app.key; }
-        else if (app.page == BRIGHTNESS || app.page == DIM || app.page == BLANK) { int n = app.page == DIM ? 1 : app.page == BLANK ? 2 : 0; open_page(DISPLAY); app.selected = n; }
+        else if (app.page == BRIGHTNESS || app.page == SCALE || app.page == DIM || app.page == BLANK) { int n = app.page == SCALE ? 1 : app.page == DIM ? 2 : app.page == BLANK ? 3 : 0; open_page(DISPLAY); app.selected = n; }
         else if (app.page == SLEEP_LID || app.page == SLEEP_IDLE) { int n = app.page == SLEEP_IDLE; open_page(SLEEP); app.selected = n; }
         else { int n = app.parent_selected; open_page(HOME); app.selected = n; }
     } else if (sym == XKB_KEY_Up) app.selected = MAX(0, app.selected - 1);
@@ -296,7 +341,15 @@ static int keydown(void *param, void *data)
         if (app.page == HOME && sym == XKB_KEY_Return) {
             static const enum Page pages[] = {DISPLAY, SLEEP, VOLUME, KEYS, BATTERY, WIFI, INFO};
             app.parent_selected = n; open_page(pages[n]);
-        } else if (app.page == DISPLAY && sym == XKB_KEY_Return) open_page(n == 0 ? BRIGHTNESS : n == 1 ? DIM : BLANK);
+        } else if (app.page == DISPLAY && sym == XKB_KEY_Return) open_page(n == 0 ? BRIGHTNESS : n == 1 ? SCALE : n == 2 ? DIM : BLANK);
+        else if (app.page == SCALE && sym == XKB_KEY_Return) {
+            g_autofree char *v = current_scale();
+            if (g_ascii_strtod(v, NULL) == g_ascii_strtod(scales[n], NULL)) message("いまの大きさです");
+            else if (save(SYSTEM_SHELL_INI, "display", "scale", scales[n])) {
+                message("画面を再起動して反映します");
+                g_timeout_add(500, restart_ui, NULL);
+            }
+        }
         else if (app.page == SLEEP && sym == XKB_KEY_Return) open_page(n == 0 ? SLEEP_LID : SLEEP_IDLE);
         else if ((app.page == SLEEP_LID || app.page == SLEEP_IDLE) && sym == XKB_KEY_Return) {
             gboolean lid = app.page == SLEEP_LID;
@@ -306,7 +359,7 @@ static int keydown(void *param, void *data)
         else if (app.page == BRIGHTNESS && sym == XKB_KEY_Return && n > 0) set_brightness(n * 10);
         else if ((app.page == DIM || app.page == BLANK) && sym == XKB_KEY_Return) {
             g_autofree char *v = g_strdup_printf("%d", times[n]);
-            if (save(app.shell, "power", app.page == DIM ? "dim-after" : "blank-after", v)) { app.page = DISPLAY; app.selected = 0; }
+            if (save(app.shell, "power", app.page == DIM ? "dim-after" : "blank-after", v)) { app.selected = app.page == DIM ? 2 : 3; app.page = DISPLAY; }
         } else if (app.page == VOLUME) {
             int v = CLAMP(integer(app.audio, "volume", "master", 5), 0, 10);
             GKeyFile *file = load(app.audio);
@@ -336,7 +389,7 @@ static int keydown(void *param, void *data)
 }
 static int render(void *param, void *data)
 {
-    static const char *const titles[] = {"設定", "画面", "明るさ", "暗くするまで", "消灯するまで", "音量", "キー割り当て", "割り当てる動作", "電池", "WiFi", "端末情報", "スリープ", "閉じたらスリープ", "消灯後にスリープ"};
+    static const char *const titles[] = {"設定", "画面", "明るさ", "暗くするまで", "消灯するまで", "音量", "キー割り当て", "割り当てる動作", "電池", "WiFi", "端末情報", "スリープ", "閉じたらスリープ", "消灯後にスリープ", "表示の大きさ"};
     ui_background(app.wnd, titles[app.page], app.page == VOLUME ? "← → 変更　戻る：上の画面" : "↑↓ 選択　決定：OK　戻る：上へ");
     ui_list(app.wnd, app.rows, app.selected, app.status);
     return 1;

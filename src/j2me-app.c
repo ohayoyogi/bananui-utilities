@@ -9,8 +9,8 @@ typedef enum { NONE, LIST_OP, INSTALL_OP, REMOVE_OP, RUN_OP } Op;
 typedef struct {
   GApplication *application; bWindow *window; BuJ2meConfig config;
   GPtrArray *suites; GSubprocess *child; Page page; Op op;
-  guint selected, midlet, timeout, shutdown_timeout, term, interrupt;
-  char *jar, *message, *active_suite; gboolean failed, timed_out, closing_requested;
+  guint selected, midlet, timeout, shutdown_timeout, term, interrupt, launched_timeout;
+  char *jar, *message, *active_suite; gboolean failed, timed_out, closing_requested, launched;
 } App;
 
 static void info(App *a, const char *s) { g_free(a->message); a->message = g_strdup(s); if (a->window) bRequestFrame(a->window); }
@@ -21,15 +21,17 @@ static gboolean shutdown_force_cb(gpointer data);
 static int draw(void *event, void *data);
 static int key(void *event, void *data);
 static int close_requested(void *param, void *data);
+static int focus_lost(void *param, void *data);
 
 static void create_window(App *a)
 {
   bDefaultTheme(bLoadScript("themes/utilities.ipt"));
-  a->window = bCreateWindow("Javaアプリ", "org.bananui.J2ME");
+  a->window = bCreateWindow("J2MEアプリ", "org.bananui.J2ME");
   if (!a->window) { a->failed = TRUE; g_application_quit(a->application); return; }
   bRegisterEventHandler(&a->window->redraw, draw, a);
   bRegisterEventHandler(&a->window->keydown, key, a);
   bRegisterEventHandler(&a->window->closereq, close_requested, a);
+  bRegisterEventHandler(&a->window->focusout, focus_lost, a);
   bRequestFrame(a->window);
 }
 
@@ -120,6 +122,36 @@ static void waited(GObject *src, GAsyncResult *res, gpointer data)
   finished(a, NULL, e ? e->message : NULL, ok);
 }
 
+/* A MIDlet started through the launcher lives on its own (the shell suspends and ends it).
+ * The manager closes once the MIDlet's window takes the focus from it. */
+static void launched_done(App *a, const char *error)
+{
+  if (!a->launched) return;
+  a->launched = FALSE;
+  if (a->launched_timeout) { g_source_remove(a->launched_timeout); a->launched_timeout = 0; }
+  if (error) info(a, error);
+  else g_application_quit(a->application);
+}
+static int focus_lost(void *param, void *data) { launched_done(data, NULL); return 1; }
+/* No window came up in time: leave the manager open to say so. */
+static gboolean launched_timeout_cb(gpointer data)
+{
+  App *a = data; a->launched_timeout = 0;
+  launched_done(a, "アプリの画面が開きませんでした");
+  return G_SOURCE_REMOVE;
+}
+static void launcher_waited(GObject *src, GAsyncResult *res, gpointer data)
+{
+  App *a = data;
+  /* The launcher execs the VM, so this is the MIDlet ending; before the window appeared
+   * it means the start failed. */
+  gboolean ok = g_subprocess_wait_finish(G_SUBPROCESS(src), res, NULL) &&
+                g_subprocess_get_if_exited(G_SUBPROCESS(src)) &&
+                g_subprocess_get_exit_status(G_SUBPROCESS(src)) == 0;
+  launched_done(a, ok ? "アプリが終了しました" : "MIDlet の起動に失敗しました");
+  g_object_unref(src);
+}
+
 static void launch(App *a, Op op, const char *id, guint ordinal, const char *jar)
 {
   if (a->op != NONE) { info(a, "処理中です"); return; }
@@ -127,6 +159,16 @@ static void launch(App *a, Op op, const char *id, guint ordinal, const char *jar
   GPtrArray *args = bu_j2me_build_argv(&a->config, op == LIST_OP ? "list" : op == INSTALL_OP ? "install" :
                                         op == REMOVE_OP ? "remove" : "run", id, ordinal, jar, &e);
   if (!args) { info(a, e->message); return; }
+  if (op == RUN_OP && a->config.launcher) {
+    GSubprocess *vm = g_subprocess_newv((const char * const *)args->pdata, G_SUBPROCESS_FLAGS_NONE, &e);
+    g_ptr_array_unref(args);
+    if (!vm) { info(a, e->message); return; }
+    g_subprocess_wait_async(vm, NULL, launcher_waited, a);
+    info(a, "アプリを起動しています");
+    a->launched = TRUE;
+    a->launched_timeout = g_timeout_add_seconds(15, launched_timeout_cb, a);
+    return;
+  }
   GSubprocessFlags flags = op == RUN_OP ? G_SUBPROCESS_FLAGS_STDIN_PIPE :
       G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_MERGE | G_SUBPROCESS_FLAGS_STDIN_PIPE;
   a->child = g_subprocess_newv((const char * const *)args->pdata, flags, &e);
@@ -148,7 +190,7 @@ static void refresh(App *a) { launch(a, LIST_OP, NULL, 0, NULL); }
 static int draw(void *event, void *data)
 {
   App *a = data; bWindow *w = a->window; cairo_t *cr = w->renderer; BuJ2meSuite *s = current(a);
-  bu_ui_background(w, "Javaアプリ", a->op == NONE ? "アプリ一覧・起動・登録" : "処理中");
+  bu_ui_background(w, "J2MEアプリ", a->op == NONE ? "アプリ一覧・起動・登録" : "処理中");
   if (a->op != NONE || a->page == CONFIG || a->page == ERROR) {
     cairo_set_source_rgb(cr, .8, .88, .95);
     bu_ui_text(cr, a->message ? a->message : "", 12, 104, w->width - 24, 12, FALSE, PANGO_ALIGN_CENTER, 6);
@@ -293,6 +335,7 @@ int main(int argc, char **argv)
   a.term = g_unix_signal_add(SIGTERM, stop, &a); a.interrupt = g_unix_signal_add(SIGINT, stop, &a);
   int status = g_application_run(a.application, argc, argv);
   if (a.timeout) g_source_remove(a.timeout);
+  if (a.launched_timeout) g_source_remove(a.launched_timeout);
   if (a.shutdown_timeout) g_source_remove(a.shutdown_timeout);
   if (a.term) g_source_remove(a.term);
   if (a.interrupt) g_source_remove(a.interrupt);

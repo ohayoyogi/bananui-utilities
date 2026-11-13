@@ -126,7 +126,7 @@ GPtrArray *bu_j2me_parse_list(const char *output, GError **error)
 void bu_j2me_config_clear(BuJ2meConfig *config)
 {
   g_free(config->executable); g_free(config->lib_dir); g_free(config->data_dir);
-  g_free(config->cache_dir); g_free(config->keymap); g_free(config->font); g_free(config->scale); memset(config, 0, sizeof(*config));
+  g_free(config->cache_dir); g_free(config->keymap); g_free(config->font); g_free(config->scale); g_free(config->launcher); memset(config, 0, sizeof(*config));
 }
 
 gboolean bu_j2me_check_completion(const char *output, const char *operation,
@@ -188,6 +188,9 @@ gboolean bu_j2me_config_load(BuJ2meConfig *config, GError **error)
   config->font = g_key_file_get_string(file, "runtime", "font", NULL);
   /* How the MIDP screen fills the window: integer (micromidp's default), fit, none. */
   config->scale = g_key_file_get_string(file, "runtime", "scale", NULL);
+  /* A program that starts the VM for a MIDlet (micromidp-launch), so a MIDlet run from here
+   * is the same single VM the shell's end-key dialog drives. */
+  config->launcher = g_key_file_get_string(file, "runtime", "launcher", NULL);
   if (!config->data_dir) config->data_dir = g_strdup(data_default);
   if (!config->cache_dir) config->cache_dir = g_strdup(cache_default);
   if (!config->executable || !g_path_is_absolute(config->executable) || !g_file_test(config->executable, G_FILE_TEST_IS_EXECUTABLE) ||
@@ -206,6 +209,10 @@ gboolean bu_j2me_config_load(BuJ2meConfig *config, GError **error)
   }
   if (config->font && (!g_path_is_absolute(config->font) || !g_file_test(config->font, G_FILE_TEST_IS_REGULAR))) {
     g_set_error(error, j2me_error_quark(), J2ME_ERROR_CONFIG, "font が見つかりません");
+    bu_j2me_config_clear(config); return FALSE;
+  }
+  if (config->launcher && (!g_path_is_absolute(config->launcher) || !g_file_test(config->launcher, G_FILE_TEST_IS_EXECUTABLE))) {
+    g_set_error(error, j2me_error_quark(), J2ME_ERROR_CONFIG, "launcher が見つからないか実行できません");
     bu_j2me_config_clear(config); return FALSE;
   }
   if (config->scale && !g_strv_contains((const char *const[]){"integer", "fit", "none", NULL}, config->scale)) {
@@ -247,6 +254,14 @@ GPtrArray *bu_j2me_build_argv(const BuJ2meConfig *c, const char *operation,
   }
   GPtrArray *argv = g_ptr_array_new_with_free_func(g_free);
   #define ADD(v) g_ptr_array_add(argv, g_strdup(v))
+  if (run && c->launcher) {
+    /* The launcher owns the VM's options (display, keymap, scale, stores) and ends any VM
+     * already running; it must use the same data-dir as the one listed here. */
+    ADD(c->launcher); ADD("--suite"); ADD(suite_id);
+    ADD("--midlet"); g_ptr_array_add(argv, g_strdup_printf("%u", ordinal));
+    g_ptr_array_add(argv, NULL);
+    return argv;
+  }
   ADD(c->executable); ADD("--lib"); ADD(c->lib_dir); ADD("--data"); ADD(c->data_dir);
   ADD("--cache"); ADD(c->cache_dir); ADD("--display"); ADD(run ? "wayland" : "sim");
   ADD("--input"); ADD("cmd:-"); ADD("--on-exit"); ADD("quit");

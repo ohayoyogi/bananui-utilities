@@ -238,6 +238,21 @@ static void test_operation_args(void)
   g_assert_no_error(error); g_assert_nonnull(with_scale);
   g_assert_cmpstr(option(with_scale, "--scale"), ==, "fit");
   c.scale = NULL;
+  /* With a launcher, only running goes through it, with just the MIDlet to start. */
+  c.launcher = "/opt/micromidp/micromidp-launch";
+  g_autoptr(GPtrArray) launched = bu_j2me_build_argv(&c, "run", "42", 3, NULL, &error);
+  g_assert_no_error(error); g_assert_nonnull(launched);
+  g_assert_cmpuint(launched->len, ==, 6);
+  g_assert_cmpstr(g_ptr_array_index(launched, 0), ==, c.launcher);
+  g_assert_cmpstr(option(launched, "--suite"), ==, "42");
+  g_assert_cmpstr(option(launched, "--midlet"), ==, "3");
+  g_assert_null(option(launched, "--app-id"));
+  g_assert_null(g_ptr_array_index(launched, launched->len - 1));
+  g_autoptr(GPtrArray) listed = bu_j2me_build_argv(&c, "list", NULL, 0, NULL, &error);
+  g_assert_no_error(error);
+  g_assert_cmpstr(g_ptr_array_index(listed, 0), ==, c.executable);
+  assert_bad_argv(&c, "run", "42", 0, NULL);
+  c.launcher = NULL;
   g_assert_cmpint(g_remove(jar), ==, 0);
   assert_bad_argv(&c, "install", NULL, 0, jar);
   g_assert_cmpint(g_mkdir(jar, 0700), ==, 0);

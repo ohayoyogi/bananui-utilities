@@ -31,11 +31,14 @@ lib-dir=/absolute/path/to/runtime/lib
 # keymap=/absolute/path/to/kyf31.keymap
 # font=/absolute/path/to/japanese-font.bdf
 # scale=fit
+# launcher=/opt/micromidp/micromidp-launch
 ```
+
+`launcher` を指定すると、MIDlet の起動だけを `executable` ではなくこのプログラムに任せます。引数は `--suite ID --midlet ORDINAL` だけで、表示・キー割当て・倍率・保存先はランチャー側が決めます。KYF31 ではシェルの `micromidp-launch` を指定します。こうすると、管理画面から起動した MIDlet も F2 や待受から直接起動した MIDlet と同じ 1 つの VM になります。前の VM は終了してから起動され、終話キーの中断・終了ダイアログも効きます。ランチャーは `data-dir` と同じ suite store を使う必要があります。ランチャー経由で起動した MIDlet は管理画面から独立して動きます。MIDlet の画面に入力先が移ると管理画面は閉じ、15 秒たっても画面が開かないときは理由を表示して残ります。
 
 `scale` は MIDP の画面をウィンドウにどう広げるかで、`integer`（整数倍、micromidp の既定）、`fit`（ウィンドウいっぱい）、`none` から選びます。表示倍率が 2 倍以外だと `integer` では周りに黒い帯が残るので、KYF31 では `fit` にします。
 
-`executable` と `lib-dir` は必須の絶対パスです。`data-dir` と `cache-dir` を省略すると、それぞれ `$XDG_DATA_HOME/bananui-utils/j2me` と `$XDG_CACHE_HOME/bananui-utils/j2me` を使います。ランタイムの画面表示には Wayland を使い、Bananui の画面と同じ `org.bananui.J2ME` app ID で起動します。
+`executable` と `lib-dir` は必須の絶対パスです。`data-dir` と `cache-dir` を省略すると、それぞれ `$XDG_DATA_HOME/bananui-utils/j2me` と `$XDG_CACHE_HOME/bananui-utils/j2me` を使います。ランタイムの画面表示には Wayland を使い、`launcher` がなければ Bananui の画面と同じ `org.bananui.J2ME` app ID で起動します。
 
 物理キーを操作する場合は、実行環境に合う`keymap`を指定してください。現在のmicromidpは未指定時に空の割当てになるため、画面が出てもキーで操作できません。PCでの確認にはruntime側の`targets/linuxdev/keymaps/pc-keyboard.keymap`を使います（Escapeが終話）。KYF31用には同ディレクトリの`kyf31.keymap`がありますが、今回変更版の実機入力は未検証です。
 
@@ -50,7 +53,7 @@ MIDlet内で日本語を表示する場合は、runtimeが対応する日本語B
 - 一覧画面の左ソフトキーからデータフォルダの JAR 選択画面を開けます。`.jar` を選ぶと登録確認が出ます。登録後は一覧を更新します。
 - データフォルダから JAR を開くと管理画面へ渡します。ローカルの JAR が対象です。JAD、ネットワーク上のファイルは現在登録できません。登録を取り消すとファイル選択からやり直せます。
 - 詳細画面の右ソフトキーまたは Delete キーで削除確認を開きます。削除すると MIDlet と RMS など suite に属する保存データも削除されます。
-- 終話キーで画面を閉じます。MIDlet 実行中なら runtime に終了を依頼し、一定時間応答しない場合に停止します。
+- 終話キーで画面を閉じます。`launcher` を使わない場合、MIDlet 実行中なら runtime に終了を依頼し、一定時間応答しない場合に停止します。
 
 一覧の登録・削除は非同期で実行し、一定時間応答がない場合は処理を中止します。起動中の MIDlet は runtime の Wayland 表示ウィンドウで操作します。管理画面の操作は直列化されます。同じ suite store を別の runtime プロセスから同時に変更する使い方はサポートしません。
 

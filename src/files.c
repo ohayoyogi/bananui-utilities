@@ -77,6 +77,10 @@ static void load_roots(App *app)
     message(app, "本体の保存先を作成できません");
   add_root(app, "本体", app->root_option ? app->root_option : default_path);
   if (app->sd_option) add_root(app, "SDカード", app->sd_option);
+  /* The camera saves photos to the Pictures directory (by default ~/Pictures). */
+  const char *special = g_get_user_special_dir(G_USER_DIRECTORY_PICTURES);
+  g_autofree char *pictures = special ? g_strdup(special) : g_build_filename(g_get_home_dir(), "Pictures", NULL);
+  if (!app->root_option && g_file_test(pictures, G_FILE_TEST_IS_DIR)) add_root(app, "写真", pictures);
   g_autoptr(GVolumeMonitor) monitor = g_volume_monitor_get();
   GList *mounts = g_volume_monitor_get_mounts(monitor);
   for (GList *item = mounts; item; item = item->next) {
@@ -117,8 +121,11 @@ static gboolean load_image(App *app, const char *path, guint64 bytes, GError **e
       width <= 0 || height <= 0 || (guint64)width * height > 64000000) {
     g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "この画像はプレビューできません"); return FALSE;
   }
-  g_autoptr(GdkPixbuf) pixbuf = gdk_pixbuf_new_from_file_at_scale(path, 800, 800, TRUE, error);
-  if (!pixbuf) return FALSE;
+  g_autoptr(GdkPixbuf) loaded = gdk_pixbuf_new_from_file_at_scale(path, 800, 800, TRUE, error);
+  if (!loaded) return FALSE;
+  /* Follow the EXIF orientation of camera photos. */
+  g_autoptr(GdkPixbuf) pixbuf = gdk_pixbuf_apply_embedded_orientation(loaded);
+  if (!pixbuf) pixbuf = g_object_ref(loaded);
   if (app->image) cairo_surface_destroy(app->image);
   g_clear_pointer(&app->image_pixels, g_free);
   width = gdk_pixbuf_get_width(pixbuf); height = gdk_pixbuf_get_height(pixbuf);
@@ -133,6 +140,31 @@ static gboolean load_image(App *app, const char *path, guint64 bytes, GError **e
   }
   app->image = cairo_image_surface_create_for_data((unsigned char *)app->image_pixels, CAIRO_FORMAT_ARGB32, width, height, width * 4);
   return TRUE;
+}
+static gboolean image_entry(const BuFileEntry *entry)
+{ return entry->type == G_FILE_TYPE_REGULAR && entry->content_type && g_str_has_prefix(entry->content_type, "image/"); }
+/* Move to the previous (-1) or next (+1) image in the current folder. */
+static void step_image(App *app, int direction)
+{
+  if (!app->entries) return;
+  for (gint i = (gint)app->selected + direction; i >= 0 && i < (gint)app->entries->len; i += direction) {
+    BuFileEntry *entry = g_ptr_array_index(app->entries, i);
+    if (!image_entry(entry)) continue;
+    g_autoptr(GError) error = NULL;
+    g_autofree char *path = bu_files_path(app->files, entry->name, &error);
+    if (path && load_image(app, path, entry->size, &error)) { app->selected = i; bRequestFrame(app->window); }
+    else message(app, error ? error->message : "この画像はプレビューできません");
+    return;
+  }
+  message(app, direction < 0 ? "最初の画像です" : "最後の画像です");
+}
+/* "3 / 12": the selected image's place among the images in the folder. */
+static char *image_position(App *app)
+{
+  guint index = 0, count = 0;
+  for (guint i = 0; app->entries && i < app->entries->len; i++)
+    if (image_entry(g_ptr_array_index(app->entries, i))) { count++; if (i <= app->selected) index = count; }
+  return count > 1 ? g_strdup_printf("%u / %u", index, count) : g_strdup("");
 }
 static void open_entry(App *app)
 {
@@ -266,7 +298,9 @@ static int keydown(void *event, void *data)
     else if (key == XKB_KEY_Up) app->text_offset = MAX(0, app->text_offset - 40);
     else if (key == XKB_KEY_Escape || key == XKB_KEY_BackSpace || bu_ui_right(key)) queue(app, BACK);
   } else if (app->screen == IMAGE_VIEW) {
-    if (key == XKB_KEY_Escape || key == XKB_KEY_BackSpace || bu_ui_right(key) || key == XKB_KEY_Return) queue(app, BACK);
+    if (key == XKB_KEY_Left) step_image(app, -1);
+    else if (key == XKB_KEY_Right) step_image(app, 1);
+    else if (key == XKB_KEY_Escape || key == XKB_KEY_BackSpace || bu_ui_right(key) || key == XKB_KEY_Return) queue(app, BACK);
   } else if (app->screen == DELETE_CONFIRM) {
     if (bu_ui_left(key) || key == XKB_KEY_Return) queue(app, CONFIRM);
     else if (bu_ui_right(key) || key == XKB_KEY_BackSpace || key == XKB_KEY_Escape) queue(app, BACK);
@@ -296,8 +330,9 @@ static int render(void *event, void *data)
   App *app = data; bWindow *window = app->window; cairo_t *cr = window->renderer;
   Root *root = app->roots->len ? g_ptr_array_index(app->roots, app->root_index) : NULL;
   g_autofree char *relative = app->files ? g_filename_display_name(app->files->relative) : g_strdup("");
+  BuFileEntry *shown = app->screen == IMAGE_VIEW ? selected(app) : NULL;
   g_autofree char *subtitle = app->screen == ROOT_LIST ? g_strdup("保存先を選んでください") :
-    g_strdup_printf("%s%s%s", root ? root->label : "", *relative ? " / " : "", relative);
+    shown ? g_strdup(shown->display_name) : g_strdup_printf("%s%s%s", root ? root->label : "", *relative ? " / " : "", relative);
   bu_ui_background(window, "データフォルダ", subtitle);
   guint visible = MAX(1, (window->height - 130) / 57);
   if (app->screen == ROOT_LIST || app->screen == FILE_LIST || app->screen == ACTION_MENU) {
@@ -310,7 +345,15 @@ static int render(void *event, void *data)
       else if (app->screen == ACTION_MENU) { label = menu_labels[i]; detail = i == 2 || i == 3 ? "通常ファイルのみ" : ""; }
       else {
         BuFileEntry *item = g_ptr_array_index(app->entries, i); label = item->display_name;
-        owned = item->type == G_FILE_TYPE_DIRECTORY ? g_strdup("フォルダ") : item->type == G_FILE_TYPE_SYMBOLIC_LINK ? g_strdup("リンク・開けません") : g_format_size(item->size);
+        if (item->type == G_FILE_TYPE_DIRECTORY) owned = g_strdup("フォルダ");
+        else if (item->type == G_FILE_TYPE_SYMBOLIC_LINK) owned = g_strdup("リンク・開けません");
+        else {
+          /* Long names (camera photos) are cut off, so show when the file was written. */
+          g_autofree char *size = g_format_size(item->size);
+          g_autoptr(GDateTime) date = g_date_time_new_from_unix_local(item->modified);
+          g_autofree char *stamp = date ? g_date_time_format(date, "%Y/%m/%d %H:%M") : NULL;
+          owned = stamp ? g_strdup_printf("%s　%s", size, stamp) : g_steal_pointer(&size);
+        }
         detail = owned;
       }
       draw_row(app, label, detail, 73 + (i - start) * 57, i == current);
@@ -343,7 +386,8 @@ static int render(void *event, void *data)
     double scale = MIN((window->width - 16) / width, MAX(1, window->height - 140) / height);
     cairo_save(cr); cairo_translate(cr, (window->width - width * scale) / 2, 73 + (window->height - 140 - height * scale) / 2);
     cairo_scale(cr, scale, scale); cairo_set_source_surface(cr, app->image, 0, 0); cairo_paint(cr); cairo_restore(cr);
-    bu_ui_footer(window, "", "", "戻る");
+    g_autofree char *position = image_position(app);
+    bu_ui_footer(window, "", position, "戻る");
   }
   if (app->message) { cairo_set_source_rgb(cr, 1, .82, .48); bu_ui_text(cr, app->message, 10, window->height - 64, window->width - 20, 11, FALSE, PANGO_ALIGN_CENTER, 2); }
   return 1;

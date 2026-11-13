@@ -30,7 +30,10 @@ lib-dir=/absolute/path/to/runtime/lib
 # cache-dir=/absolute/path/to/j2me/cache
 # keymap=/absolute/path/to/kyf31.keymap
 # font=/absolute/path/to/japanese-font.bdf
+# scale=fit
 ```
+
+`scale` は MIDP の画面をウィンドウにどう広げるかで、`integer`（整数倍、micromidp の既定）、`fit`（ウィンドウいっぱい）、`none` から選びます。表示倍率が 2 倍以外だと `integer` では周りに黒い帯が残るので、KYF31 では `fit` にします。
 
 `executable` と `lib-dir` は必須の絶対パスです。`data-dir` と `cache-dir` を省略すると、それぞれ `$XDG_DATA_HOME/bananui-utils/j2me` と `$XDG_CACHE_HOME/bananui-utils/j2me` を使います。ランタイムの画面表示には Wayland を使い、Bananui の画面と同じ `org.bananui.J2ME` app ID で起動します。
 

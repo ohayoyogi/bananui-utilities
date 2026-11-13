@@ -17,7 +17,7 @@ typedef struct {
 } BuJ2meMidlet;
 
 typedef struct {
-  char *executable, *lib_dir, *data_dir, *cache_dir, *keymap, *font;
+  char *executable, *lib_dir, *data_dir, *cache_dir, *keymap, *font, *scale;
 } BuJ2meConfig;
 
 GPtrArray *bu_j2me_parse_list(const char *output, GError **error);

@@ -126,7 +126,7 @@ GPtrArray *bu_j2me_parse_list(const char *output, GError **error)
 void bu_j2me_config_clear(BuJ2meConfig *config)
 {
   g_free(config->executable); g_free(config->lib_dir); g_free(config->data_dir);
-  g_free(config->cache_dir); g_free(config->keymap); g_free(config->font); memset(config, 0, sizeof(*config));
+  g_free(config->cache_dir); g_free(config->keymap); g_free(config->font); g_free(config->scale); memset(config, 0, sizeof(*config));
 }
 
 gboolean bu_j2me_check_completion(const char *output, const char *operation,
@@ -186,6 +186,8 @@ gboolean bu_j2me_config_load(BuJ2meConfig *config, GError **error)
   config->cache_dir = g_key_file_get_string(file, "runtime", "cache-dir", NULL);
   config->keymap = g_key_file_get_string(file, "runtime", "keymap", NULL);
   config->font = g_key_file_get_string(file, "runtime", "font", NULL);
+  /* How the MIDP screen fills the window: integer (micromidp's default), fit, none. */
+  config->scale = g_key_file_get_string(file, "runtime", "scale", NULL);
   if (!config->data_dir) config->data_dir = g_strdup(data_default);
   if (!config->cache_dir) config->cache_dir = g_strdup(cache_default);
   if (!config->executable || !g_path_is_absolute(config->executable) || !g_file_test(config->executable, G_FILE_TEST_IS_EXECUTABLE) ||
@@ -204,6 +206,10 @@ gboolean bu_j2me_config_load(BuJ2meConfig *config, GError **error)
   }
   if (config->font && (!g_path_is_absolute(config->font) || !g_file_test(config->font, G_FILE_TEST_IS_REGULAR))) {
     g_set_error(error, j2me_error_quark(), J2ME_ERROR_CONFIG, "font が見つかりません");
+    bu_j2me_config_clear(config); return FALSE;
+  }
+  if (config->scale && !g_strv_contains((const char *const[]){"integer", "fit", "none", NULL}, config->scale)) {
+    g_set_error(error, j2me_error_quark(), J2ME_ERROR_CONFIG, "scale は integer、fit、none のどれかです");
     bu_j2me_config_clear(config); return FALSE;
   }
   return TRUE;
@@ -246,6 +252,7 @@ GPtrArray *bu_j2me_build_argv(const BuJ2meConfig *c, const char *operation,
   ADD("--input"); ADD("cmd:-"); ADD("--on-exit"); ADD("quit");
   if (c->keymap) { ADD("--keymap"); ADD(c->keymap); }
   if (c->font) { ADD("--font"); ADD(c->font); }
+  if (c->scale) { ADD("--scale"); ADD(c->scale); }
   if (list) ADD("--list-suites");
   else if (install) { ADD("--install-only"); ADD(jar_path); }
   else if (remove) { ADD("--remove-suite"); ADD(suite_id); }

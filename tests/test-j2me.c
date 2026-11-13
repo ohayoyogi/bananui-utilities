@@ -232,6 +232,12 @@ static void test_operation_args(void)
   g_autoptr(GPtrArray) with_font = bu_j2me_build_argv(&c, "run", "42", 1, NULL, &error);
   g_assert_no_error(error); g_assert_nonnull(with_font);
   g_assert_cmpstr(option(with_font, "--font"), ==, c.font);
+  g_assert_null(option(with_font, "--scale"));
+  c.scale = "fit";
+  g_autoptr(GPtrArray) with_scale = bu_j2me_build_argv(&c, "run", "42", 1, NULL, &error);
+  g_assert_no_error(error); g_assert_nonnull(with_scale);
+  g_assert_cmpstr(option(with_scale, "--scale"), ==, "fit");
+  c.scale = NULL;
   g_assert_cmpint(g_remove(jar), ==, 0);
   assert_bad_argv(&c, "install", NULL, 0, jar);
   g_assert_cmpint(g_mkdir(jar, 0700), ==, 0);

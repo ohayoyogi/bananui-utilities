@@ -2,6 +2,7 @@
 #include "../src/store.h"
 #include <glib-unix.h>
 #include <signal.h>
+#include <locale.h>
 #include <unistd.h>
 #include <glib/gstdio.h>
 #define SERVICE "de.abscue.obp.Wroomd"
@@ -55,6 +56,7 @@ static void demo(void)
 }
 int main(int argc,char **argv)
 {
+    setlocale(LC_ALL, "");
     gboolean is_demo=argc==2 && g_str_equal(argv[1],"--demo");g_assert_cmpint(argc,==,2);
     GError *error=NULL;bus=g_bus_get_sync(G_BUS_TYPE_SESSION,NULL,&error);g_assert_no_error(error);
     g_autoptr(GDBusNodeInfo) info=g_dbus_node_info_new_for_xml(xml,&error);g_assert_no_error(error);

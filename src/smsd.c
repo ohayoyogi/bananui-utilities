@@ -2,6 +2,7 @@
 #include "store.h"
 #include <glib-unix.h>
 #include <signal.h>
+#include <locale.h>
 #include <unistd.h>
 #define WROOMD "de.abscue.obp.Wroomd"
 #define SLOT WROOMD ".Slot"
@@ -41,6 +42,7 @@ static gboolean stop(gpointer data) { g_main_loop_quit(loop); return G_SOURCE_RE
 static void closed(GDBusConnection *c,gboolean remote,GError *e,gpointer data) { failed=TRUE; g_printerr("D-Busとの接続が終了しました\n"); g_main_loop_quit(loop); }
 int main(int argc,char **argv)
 {
+    setlocale(LC_ALL, "");
     gboolean session=argc==2 && g_str_equal(argv[1],"--session-bus");
     if(argc>1 && !session) { g_printerr("使い方：kyf31-smsd [--session-bus]\n"); return 1; }
     GError *error=NULL; int lock=sms_lock("smsd.lock",TRUE,&error);

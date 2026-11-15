@@ -3,6 +3,7 @@
 #include "ui.h"
 #include <glib-unix.h>
 #include <signal.h>
+#include <locale.h>
 #include <unistd.h>
 #include <stdarg.h>
 #define WROOMD "de.abscue.obp.Wroomd"
@@ -247,6 +248,7 @@ static gboolean stop(gpointer data){g_main_loop_quit(app.loop);return G_SOURCE_R
 static int close_requested(void *param,void *data){g_main_loop_quit(app.loop);return 0;}
 int main(int argc,char **argv)
 {
+    setlocale(LC_ALL, "");
     gboolean session=argc==2 && g_str_equal(argv[1],"--session-bus");
     if(argc>1 && !session){g_printerr("使い方：kyf31-messages [--session-bus]\n");return 1;}
     signal(SIGPIPE,SIG_IGN);GError *error=NULL;int lock=sms_lock("messages-app.lock",TRUE,&error);

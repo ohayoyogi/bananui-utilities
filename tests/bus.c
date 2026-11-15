@@ -77,7 +77,8 @@ static void wait_name(void)
 static void nmea(const char *body)
 {
     guint sum=0;for(const char *p=body;*p;p++)sum^=(guint8)*p;
-    g_autofree char *sentence=g_strdup_printf("$%s*%02X",body,sum);guint size=strlen(sentence)+1;
+    /* As the modem sends it: CR LF, no NUL. */
+    g_autofree char *sentence=g_strdup_printf("$%s*%02X\r\n",body,sum);guint size=strlen(sentence);
     guint8 packet[2048]={4,0,0,0x26,0,(size+3)&255,(size+3)>>8,1,size&255,size>>8};memcpy(packet+10,sentence,size);send_packet(0,port,packet,size+10);
 }
 static void fixture(void)
@@ -141,7 +142,7 @@ int main(int argc,char **argv)
         method(b,"Start");expect_request(0x21,TRUE);expect_request(0x22,FALSE);
         method(b,"Stop");expect_request(0x23,TRUE);check_refs(bus,0);g_assert_false(readable(150));
         method(b,"Start");expect_request(0x21,TRUE);expect_request(0x22,TRUE);
-        announce(5,port);lookup();port=36;announce(2,port);expect_request(0x21,TRUE);expect_request(0x22,TRUE);
+        announce(5,port);lookup();port=36;announce(2,port);g_assert_false(readable(150));announce(4,port);expect_request(0x21,TRUE);expect_request(0x22,TRUE);
         announce(5,35);g_assert_false(readable(150));check_refs(bus,1);
         guint sub=g_dbus_connection_signal_subscribe(bus,LOCATION,"org.freedesktop.DBus.Properties","PropertiesChanged",LOCATION_PATH,NULL,0,property_signal,NULL,NULL);
         int reader=open(fifo,O_RDONLY|O_NONBLOCK);g_assert_cmpint(reader,>=,0);

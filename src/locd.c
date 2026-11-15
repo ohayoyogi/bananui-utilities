@@ -148,11 +148,11 @@ static void control(const guint8 *p,gsize len)
 {
     if(len!=20)return;
     guint32 type=loc_u32(p),service=loc_u32(p+4),instance=loc_u32(p+8),node=loc_u32(p+12),port=loc_u32(p+16);
-    /* Linux QRTR uses 4; accept the type 2 announcement observed by the device test. */
+    /* QRTR control types: 4 NEW_SERVER, 5 DEL_SERVER (2 is HELLO, 3 BYE). */
     if(service!=0x10 || instance!=2 || !port)return;
     if(type==5) {
         if(d.available && node==d.node && port==d.port){forget_server();loc_transport_lookup(&d.transport);}
-    }else if(type==4 || type==2) {
+    }else if(type==4) {
         if(d.available && node==d.node && port==d.port)return;
         forget_server();d.node=node;d.port=port;d.available=TRUE;status("測位を開始できます");reconcile();
     }
@@ -194,8 +194,10 @@ static void qmi(const guint8 *p,gsize len)
         }
         schedule_publish();reconcile();
     }else if(p[0]==4 && msg==0x26 && d.refs && d.active && sentence) {
-        const guint8 *nul=memchr(sentence,0,slen);if(!nul || nul==sentence || nul-sentence>1024)return;
-        g_autofree char *line=g_strndup((const char *)sentence,nul-sentence);g_strchomp(line);
+        /* The modem ends a sentence with CR LF and no NUL; accept a NUL as well. */
+        const guint8 *nul=memchr(sentence,0,slen);gsize n=nul?(gsize)(nul-sentence):slen;
+        if(!n || n>1024)return;
+        g_autofree char *line=g_strndup((const char *)sentence,n);g_strchomp(line);
         if(line[0]!='$' || strchr(line,'\n') || strchr(line,'\r'))return;
         nmea_parse(&d.nmea,line,g_get_monotonic_time());nmea_output(line);schedule_publish();
     }

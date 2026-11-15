@@ -14,8 +14,11 @@ gboolean loc_transport_open(LocTransport *t, int fake_fd)
     t->fd=t->fake?fake_fd:socket(AF_QIPCRTR,SOCK_DGRAM|SOCK_NONBLOCK|SOCK_CLOEXEC,0);
     if(t->fd<0)return FALSE;
     if (t->fake) return fcntl(t->fd,F_SETFL,fcntl(t->fd,F_GETFL)|O_NONBLOCK)>=0;
+    /* bind() wants the local node, which getsockname() reports before binding; port 0 autobinds. */
     struct sockaddr_qrtr addr={.sq_family=AF_QIPCRTR}; socklen_t len=sizeof(addr);
-    if(bind(t->fd,(struct sockaddr *)&addr,len)<0 || getsockname(t->fd,(struct sockaddr *)&addr,&len)<0) {loc_transport_close(t);return FALSE;}
+    if(getsockname(t->fd,(struct sockaddr *)&addr,&len)<0) {loc_transport_close(t);return FALSE;}
+    addr.sq_port=0;
+    if(bind(t->fd,(struct sockaddr *)&addr,sizeof(addr))<0) {loc_transport_close(t);return FALSE;}
     t->local_node=addr.sq_node;return TRUE;
 }
 gboolean loc_transport_send(LocTransport *t, guint32 node, guint32 port, const void *data, gsize size)
@@ -28,7 +31,8 @@ gboolean loc_transport_send(LocTransport *t, guint32 node, guint32 port, const v
         return ret==(ssize_t)(size+sizeof(header));
     }
     struct sockaddr_qrtr addr={.sq_family=AF_QIPCRTR,.sq_node=node,.sq_port=port};
-    ret=sendto(t->fd,data,size,MSG_NOSIGNAL,(struct sockaddr *)&addr,sizeof(addr));return ret==(ssize_t)size;
+    /* QRTR refuses any flag but MSG_DONTWAIT (EINVAL), MSG_NOSIGNAL included. */
+    ret=sendto(t->fd,data,size,MSG_DONTWAIT,(struct sockaddr *)&addr,sizeof(addr));return ret==(ssize_t)size;
 }
 ssize_t loc_transport_receive(LocTransport *t, guint32 *node, guint32 *port, void *data, gsize size)
 {

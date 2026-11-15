@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=現在地
+Icon=mark-location
+Exec=kyf31-gps
+Terminal=false

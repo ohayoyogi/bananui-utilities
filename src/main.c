@@ -190,7 +190,7 @@ static int render(void *param,void *data)
     if(app.page==THREAD){title=name;footer="左：返信　決定：本文　右：削除";}
     if(app.page==DETAIL){title=name;footer=retryable(current())?"左：再送　右：削除　上下：本文":"左：返信　右：削除　上下：本文";}
     if(app.page==NUMBER){title="宛先を入力";footer=app.input->active?"決定：確定／入力終了　右：取消":"左：本文へ  決定：再編集\n右：取消";}
-    if(app.page==TEXT){title="本文を入力";footer=app.input->active?"左：改行  決定：確定／終了\n右：取消":"左：確認へ  決定：再編集\n右：取消";}
+    if(app.page==TEXT){title="本文を入力";footer=app.input->active?"左下：改行  決定：確定／終了\n右：取消":"左：確認へ  決定：再編集\n右：取消";}
     if(app.page==REVIEW){title="送信内容";footer="決定：編集／確認　右：送信へ";}
     if(app.page==SIM){title="送信する回線";footer="決定：選択　クリア：戻る";}
     if(app.page==SEND_CONFIRM){title="送信しますか";footer="決定：選択　クリア：取消";}

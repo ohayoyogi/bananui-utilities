@@ -15,8 +15,9 @@
 #include <stdio.h>
 #include <stdarg.h>
 #include <errno.h>
+#include <string.h>
 
-enum Page { HOME, DISPLAY, BRIGHTNESS, DIM, BLANK, VOLUME, KEYS, ACTIONS, BATTERY, WIFI, INFO, SLEEP, SLEEP_LID, SLEEP_IDLE, SCALE };
+enum Page { HOME, DISPLAY, BRIGHTNESS, DIM, BLANK, VOLUME, KEYS, ACTIONS, BATTERY, WIFI, INFO, SLEEP, SLEEP_LID, SLEEP_IDLE, SCALE, CELLULAR, APN };
 static struct {
     bWindow *wnd;
     GMainLoop *loop;
@@ -24,6 +25,8 @@ static struct {
     enum Page page;
     int selected, parent_selected, key;
     char *shell, *audio, *status;
+    bCard *editor;          /* the APN page: one single-line input */
+    bInputWidget *input;
 } app;
 static const int times[] = {15, 30, 60, 120, 0};
 /* System sleep (suspend-to-idle): seconds after closing, and after the display goes off */
@@ -198,6 +201,76 @@ static void battery_rows(void)
     if (dir) g_dir_close(dir);
     if (!found) row("電池情報を取得できません");
 }
+/* The first IPv4 address of an interface, or NULL. */
+static char *ipv4_address(const char *ifname)
+{
+    struct ifaddrs *addresses = NULL;
+    char *found = NULL;
+    if (getifaddrs(&addresses) != 0) return NULL;
+    for (struct ifaddrs *a = addresses; a && !found; a = a->ifa_next) {
+        char addr[INET_ADDRSTRLEN];
+        if (a->ifa_addr && a->ifa_addr->sa_family == AF_INET && g_str_equal(a->ifa_name, ifname) &&
+            inet_ntop(AF_INET, &((struct sockaddr_in *)a->ifa_addr)->sin_addr, addr, sizeof addr))
+            found = g_strdup(addr);
+    }
+    freeifaddrs(addresses);
+    return found;
+}
+static gboolean boolean(const char *path, const char *group, const char *key)
+{
+    GKeyFile *file = load(path);
+    gboolean value = g_key_file_get_boolean(file, group, key, NULL);
+    g_key_file_unref(file);
+    return value;
+}
+static char *string(const char *path, const char *group, const char *key)
+{
+    GKeyFile *file = load(path);
+    char *value = g_key_file_get_string(file, group, key, NULL);
+    g_key_file_unref(file);
+    return value ? g_strstrip(value) : g_strdup("");
+}
+/* Mobile data and airplane mode live in shell.ini ([cellular] data, apn; [radio]
+ * airplane); the shell watches the file and starts or stops the data call (through
+ * wroomd), the modem's radio and Wi-Fi/Bluetooth to match. */
+static void cellular_rows(void)
+{
+    gboolean airplane = boolean(app.shell, "radio", "airplane");
+    g_autofree char *apn = string(app.shell, "cellular", "apn");
+    g_autofree char *addr = ipv4_address("wwan0");
+    row("モバイルデータ　%s%s", boolean(app.shell, "cellular", "data") ? "オン" : "オフ", airplane ? "（機内モード中）" : "");
+    row("APN\n%s", *apn ? apn : "未設定（端末の既定）");
+    row("接続状態　%s", addr ? "接続中" : "未接続");
+    row("IPv4　%s", addr ? addr : "未取得");
+    row("機内モード　%s", airplane ? "オン" : "オフ");
+}
+static void apn_edit(void)
+{
+    if (!app.input) {
+        app.input = bCreateInputWidget("input", B_INPUT_MODE_URL, B_INPUT_FLAG_NONE);
+        if (!app.input) { message("入力欄を作れません"); return; }
+        app.editor = bCreateCard("kyf31 settings apn");
+        bAddBox(app.editor->box, app.input->box);
+        bTranslateCard(app.editor, 0, 60, 0); /* below the title bar */
+    }
+    g_autofree char *apn = string(app.shell, "cellular", "apn");
+    bSetInputText(app.input, apn);
+    app.page = APN; message("");
+    bFocusCard(app.wnd, app.editor);
+    bFocusBox(app.wnd, app.editor, app.input->box);
+}
+static void apn_leave(gboolean keep)
+{
+    if (keep) {
+        g_autofree char *text = bGetInputText(app.input);
+        g_strstrip(text);
+        if (strpbrk(text, " \t\r\n[]=")) { message("APN に使えない文字があります"); return; }
+        save(app.shell, "cellular", "apn", text);
+    }
+    bUnfocusCard(app.wnd, app.editor);
+    app.page = CELLULAR; app.selected = 1;
+    if (!keep) message("");
+}
 static void wifi_rows(void)
 {
     g_autofree char *state = read_value("/sys/class/net/wlan0", "operstate");
@@ -223,7 +296,7 @@ static void refresh(void)
     g_ptr_array_set_size(app.rows, 0);
     switch (app.page) {
     case HOME:
-        row("画面"); row("スリープ"); row("音量"); row("キー割り当て"); row("電池"); row("WiFi"); row("端末情報"); break;
+        row("画面"); row("スリープ"); row("音量"); row("キー割り当て"); row("電池"); row("WiFi"); row("モバイルデータ"); row("端末情報"); break;
     case DISPLAY:
         row("明るさ");
         { g_autofree char *v = current_scale(); const char *label = scale_label(v);
@@ -274,6 +347,8 @@ static void refresh(void)
         break;
     case BATTERY: battery_rows(); break;
     case WIFI: wifi_rows(); break;
+    case CELLULAR: cellular_rows(); break;
+    case APN: break;
     case INFO: {
         struct utsname u; struct statvfs fs;
         if (uname(&u) == 0) row("カーネル\n%s", u.release);
@@ -328,6 +403,16 @@ static int keydown(void *param, void *data)
     bKeyEvent *event = param;
     xkb_keysym_t sym = event->sym;
     if (sym == BANANUI_KEY_EndCall) { g_main_loop_quit(app.loop); return 0; }
+    if (app.page == APN) {
+        /* The input takes everything else (text, cursor keys). Back is also Backspace
+         * (BANANUI_KEY_Back): it deletes, and only leaves once the field is empty. */
+        g_autofree char *text = sym == BANANUI_KEY_Back ? bGetInputText(app.input) : NULL;
+        if (sym == XKB_KEY_Return) apn_leave(TRUE);
+        else if (sym == XKB_KEY_Escape || (sym == BANANUI_KEY_Back && text && !*text)) apn_leave(FALSE);
+        else return 1;
+        refresh(); bRequestFrame(app.wnd);
+        return 0;
+    }
     if (sym == BANANUI_KEY_Back || sym == XKB_KEY_Escape) {
         if (app.page == HOME) g_main_loop_quit(app.loop);
         else if (app.page == ACTIONS) { open_page(KEYS); app.selected = app.key; }
@@ -339,7 +424,7 @@ static int keydown(void *param, void *data)
     else if (sym == XKB_KEY_Return || sym == XKB_KEY_Left || sym == XKB_KEY_Right) {
         int n = app.selected;
         if (app.page == HOME && sym == XKB_KEY_Return) {
-            static const enum Page pages[] = {DISPLAY, SLEEP, VOLUME, KEYS, BATTERY, WIFI, INFO};
+            static const enum Page pages[] = {DISPLAY, SLEEP, VOLUME, KEYS, BATTERY, WIFI, CELLULAR, INFO};
             app.parent_selected = n; open_page(pages[n]);
         } else if (app.page == DISPLAY && sym == XKB_KEY_Return) open_page(n == 0 ? BRIGHTNESS : n == 1 ? SCALE : n == 2 ? DIM : BLANK);
         else if (app.page == SCALE && sym == XKB_KEY_Return) {
@@ -351,6 +436,18 @@ static int keydown(void *param, void *data)
             }
         }
         else if (app.page == SLEEP && sym == XKB_KEY_Return) open_page(n == 0 ? SLEEP_LID : SLEEP_IDLE);
+        else if (app.page == CELLULAR && sym == XKB_KEY_Return) {
+            if (n == 0) {
+                gboolean on = !boolean(app.shell, "cellular", "data");
+                if (save(app.shell, "cellular", "data", on ? "true" : "false"))
+                    message(on ? (boolean(app.shell, "radio", "airplane") ? "機内モードを切ると接続します" : "接続を始めます") : "切断しました");
+            } else if (n == 1) apn_edit();
+            else if (n == 4) {
+                gboolean on = !boolean(app.shell, "radio", "airplane");
+                if (save(app.shell, "radio", "airplane", on ? "true" : "false"))
+                    message(on ? "機内モードにしました" : "機内モードを切りました");
+            }
+        }
         else if ((app.page == SLEEP_LID || app.page == SLEEP_IDLE) && sym == XKB_KEY_Return) {
             gboolean lid = app.page == SLEEP_LID;
             g_autofree char *v = g_strdup_printf("%d", lid ? lid_times[n] : idle_times[n]);
@@ -389,9 +486,25 @@ static int keydown(void *param, void *data)
 }
 static int render(void *param, void *data)
 {
-    static const char *const titles[] = {"設定", "画面", "明るさ", "暗くするまで", "消灯するまで", "音量", "キー割り当て", "割り当てる動作", "電池", "WiFi", "端末情報", "スリープ", "閉じたらスリープ", "消灯後にスリープ", "表示の大きさ"};
-    ui_background(app.wnd, titles[app.page], app.page == VOLUME ? "← → 変更　戻る：上の画面" : "↑↓ 選択　決定：OK　戻る：上へ");
-    ui_list(app.wnd, app.rows, app.selected, app.status);
+    static const char *const titles[] = {"設定", "画面", "明るさ", "暗くするまで", "消灯するまで", "音量", "キー割り当て", "割り当てる動作", "電池", "WiFi", "端末情報", "スリープ", "閉じたらスリープ", "消灯後にスリープ", "表示の大きさ", "モバイルデータ", "APN"};
+    if (app.page == APN) {
+        ui_background(app.wnd, titles[app.page], "");
+        cairo_set_source_rgb(app.wnd->renderer, .8, .9, .96);
+        ui_text(app.wnd->renderer, "空にすると端末の既定の APN を使います", 10, 120, app.wnd->width - 20, 13);
+        if (app.status && *app.status) ui_text(app.wnd->renderer, app.status, 10, 160, app.wnd->width - 20, 13);
+        bRenderCard(app.wnd, app.editor);
+        return 1;
+    }
+    /* Up/Down, Enter and Back need no help; only what a page does differently. */
+    double bottom = ui_background(app.wnd, titles[app.page], app.page == VOLUME ? "←→：変更" : "");
+    if (app.status && *app.status) {
+        cairo_t *cr = app.wnd->renderer;
+        int h = ui_text_height(cr, app.status, app.wnd->width - 20, 12, FALSE);
+        bottom -= h + 6;
+        cairo_set_source_rgb(cr, .65, .86, .9);
+        ui_text(cr, app.status, 10, bottom + 2, app.wnd->width - 20, 12);
+    }
+    ui_list(app.wnd, app.rows, app.selected, 48, bottom);
     return 1;
 }
 /* The shell asks the window to close (EndCall ends the app): quit at once. */
@@ -402,7 +515,7 @@ static int close_requested(void *param, void *data)
 }
 static gboolean tick(gpointer data)
 {
-    if (app.page == BATTERY || app.page == WIFI || app.page == INFO) refresh();
+    if (app.page == BATTERY || app.page == WIFI || app.page == INFO || app.page == CELLULAR) refresh();
     return G_SOURCE_CONTINUE;
 }
 static gboolean stop(gpointer data) { g_main_loop_quit(app.loop); return G_SOURCE_REMOVE; }

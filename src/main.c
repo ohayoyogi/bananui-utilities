@@ -320,7 +320,7 @@ static int render(void *param, void *data)
 {
     Contact *c = current_contact();
     const char *title = app.page == HISTORY || app.page == HDETAIL ? "通話履歴" : app.page == EDIT ? "電話帳の編集" : app.page == FIELD ? field_title(app.field) : app.page == CONFIRM ? "削除の確認" : app.page == MENU ? "メニュー" : app.page == SLOTS ? "発信する回線" : app.page == VALUE ? field_title(app.field) : app.page == SEARCH ? "電話帳を検索" : c && (app.page == DETAIL || app.page == NUMBERS) ? c->name : "電話帳";
-    const char *footer = app.page == CONTACTS || app.page == HISTORY ? "左ソフト：メニュー　右ソフト：発信" : app.page == EDIT ? "決定：編集　右ソフト：保存" : app.page == FIELD || app.page == SEARCH ? "決定：確定　右ソフト：取消" : app.page == DETAIL || app.page == HDETAIL ? "左ソフト：メニュー　右ソフト：発信" : "決定：選択　クリア：戻る";
+    const char *footer = app.page == CONTACTS || app.page == HISTORY ? "左ソフト：メニュー　右ソフト：発信" : app.page == EDIT ? "決定：編集　右ソフト：保存" : app.page == FIELD || app.page == SEARCH ? (app.input->active ? "決定：確定／入力終了　右：取消" : "左：反映  決定：再編集\n右：取消") : app.page == DETAIL || app.page == HDETAIL ? "左ソフト：メニュー　右ソフト：発信" : "決定：選択　クリア：戻る";
     double bottom = ui_background(app.wnd, title, footer);
     cairo_t *cr = app.wnd->renderer;
     if (app.status && *app.status) {
@@ -340,9 +340,11 @@ static int render(void *param, void *data)
     }
     if (app.page == FIELD) {
         cairo_set_source_rgb(cr, .8, .9, .96);
-        ui_text(cr, "数字キー：文字入力\n＃：入力モード切替\n＊：濁点・小文字など\nクリア：１文字削除\n←→：カーソル移動", 10, 145, app.wnd->width - 20, 13);
+        ui_text(cr, "数字キー：文字入力\n＃：入力モード切替", 10, 145, app.wnd->width - 20, 13);
+        ui_text(cr, "＊：濁点・小文字など\nクリア：１文字削除", 10, 190, app.wnd->width - 20, 13);
+        ui_text(cr, "長押し：文節削除\n←→：カーソル移動", 10, 235, app.wnd->width - 20, 13);
         g_autofree char *limit = g_strdup_printf("%d文字以内", app.field == 8 ? 2048 : app.field < 2 ? 128 : 64);
-        ui_text(cr, limit, 10, 285, app.wnd->width - 20, 13);
+        ui_text(cr, limit, 10, 310, app.wnd->width - 20, 13);
         bRenderCard(app.wnd, app.editor); return 1;
     }
     if (app.page == SEARCH) { bRenderCard(app.wnd, app.editor); top = 115; }
@@ -370,8 +372,13 @@ static int keydown(void *param, void *data)
     gboolean back = s == BANANUI_KEY_Back || s == XKB_KEY_Escape;
     if (s == BANANUI_KEY_EndCall) { g_main_loop_quit(app.loop); return 0; }
     if (app.page == FIELD || app.page == SEARCH) {
-        if (s == XKB_KEY_Return) input_leave(TRUE);
-        else if (right || s == XKB_KEY_Escape) input_leave(FALSE);
+        if (e->is_repeat && s == XKB_KEY_Return) return 0;
+        if (!app.input->active && s == XKB_KEY_Return) {
+            bFocusBox(app.wnd, app.editor, app.input->box);
+            bRequestFrame(app.wnd); return 0;
+        }
+        if (!app.input->active && left) input_leave(TRUE);
+        else if (right || s == XKB_KEY_Escape || (!app.input->active && back)) input_leave(FALSE);
         else return 1;
         return 0;
     }

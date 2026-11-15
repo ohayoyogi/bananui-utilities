@@ -64,37 +64,69 @@ static inline double ui_background(bWindow *wnd, const char *title, const char *
     ui_text(cr, text, 8, top, wnd->width - 16, 12);
     return top;
 }
+/* One line with its baseline at y: lines in Latin and in Japanese fonts then sit alike. */
+static inline void ui_line_at_baseline(cairo_t *cr, const char *value, double x, double y, int width, int size)
+{
+    PangoLayout *layout = ui_layout(cr, value, width, size, TRUE);
+    cairo_move_to(cr, x, y - pango_layout_get_baseline(layout) / (double)PANGO_SCALE);
+    pango_cairo_show_layout(cr, layout);
+    g_object_unref(layout);
+}
+static inline int ui_baseline(cairo_t *cr, const char *value, int size)
+{
+    PangoLayout *layout = ui_layout(cr, value, 1000, size, TRUE);
+    int baseline = pango_layout_get_baseline(layout) / PANGO_SCALE;
+    g_object_unref(layout);
+    return baseline;
+}
 /* Rows ("heading" or "heading\ndetail") between top and bottom, scrolled to keep the
- * selected one visible. */
+ * selected one visible. Each row is as tall as its text, plus a little padding. */
 static inline void ui_list(bWindow *wnd, GPtrArray *rows, int selected, double top, double bottom)
 {
     cairo_t *cr = wnd->renderer;
-    const int row = 48;
-    int visible = MAX(1, (int)(bottom - top - 4) / row);
-    int start = MAX(0, selected - visible + 1);
-    for (int i = start; i < (int)rows->len && i < start + visible; i++) {
-        double y = top + (i - start) * row;
-        if (i == selected) {
+    const int pad = 5, gap = 2, width = wnd->width - 26;
+    const int h1 = ui_text_height(cr, "Agあ", width, 14, TRUE);
+    const int h2 = ui_text_height(cr, "Agあ", width, 12, TRUE);
+    const int b1 = ui_baseline(cr, "Agあ", 14), b2 = ui_baseline(cr, "Agあ", 12);
+    int n = rows->len;
+    g_autofree int *height = g_new0(int, MAX(1, n));
+    for (int i = 0; i < n; i++)
+        height[i] = pad * 2 + h1 + (strchr(g_ptr_array_index(rows, i), '\n') ? h2 + 1 : 0);
+    double avail = bottom - top - 4;
+    /* The first row shown: as early as possible with the selected one still in view. */
+    int start = MAX(0, MIN(selected, n - 1));
+    for (double used = start < n ? height[start] + gap : 0;
+         start > 0 && used + height[start - 1] + gap <= avail; start--)
+        used += height[start - 1] + gap;
+    if (selected < 0 || selected >= n) start = 0;
+    double y = top;
+    int end = start;
+    for (; end < n && y + height[end] <= top + avail + 0.5; end++) {
+        int h = height[end];
+        if (end == selected) {
             cairo_set_source_rgb(cr, .09, .4, .52);
-            cairo_rectangle(cr, 5, y, wnd->width - 10, row - 2); cairo_fill(cr);
+            cairo_rectangle(cr, 5, y, wnd->width - 10, h); cairo_fill(cr);
         }
         cairo_set_source_rgb(cr, .94, .97, 1);
-        const char *value = g_ptr_array_index(rows, i);
+        const char *value = g_ptr_array_index(rows, end);
         const char *newline = strchr(value, '\n');
         cairo_save(cr);
-        cairo_rectangle(cr, 5, y, wnd->width - 10, row - 2); cairo_clip(cr);
+        cairo_rectangle(cr, 5, y, wnd->width - 10, h); cairo_clip(cr);
         if (newline) {
             g_autofree char *heading = g_strndup(value, newline - value);
-            ui_line(cr, heading, 12, y + 1, wnd->width - 26, 14);
-            ui_line(cr, newline + 1, 12, y + 24, wnd->width - 26, 12);
-        } else ui_line(cr, value, 12, y + 4, wnd->width - 26, 14);
+            ui_line_at_baseline(cr, heading, 12, y + pad + b1, width, 14);
+            cairo_set_source_rgb(cr, .7, .8, .86);
+            ui_line_at_baseline(cr, newline + 1, 12, y + pad + h1 + 1 + b2, width, 12);
+        } else ui_line_at_baseline(cr, value, 12, y + pad + b1, width, 14);
         cairo_restore(cr);
+        y += h + gap;
     }
     /* More rows than fit: a thin bar on the right shows where the view is. */
-    if ((int)rows->len > visible) {
-        double h = bottom - top - 4, bar = MAX(12, h * visible / rows->len);
+    int visible = MAX(1, end - start);
+    if (n > visible) {
+        double h = avail, bar = MAX(12, h * visible / n);
         cairo_set_source_rgba(cr, .65, .86, .9, .6);
-        cairo_rectangle(cr, wnd->width - 4, top + (h - bar) * start / (rows->len - visible), 3, bar);
+        cairo_rectangle(cr, wnd->width - 4, top + (h - bar) * start / (n - visible), 3, bar);
         cairo_fill(cr);
     }
 }

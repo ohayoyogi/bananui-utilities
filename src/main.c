@@ -109,6 +109,25 @@ static const char *scale_label(const char *value)
         if (g_ascii_strtod(value, NULL) == g_ascii_strtod(scales[i], NULL)) return scale_labels[i];
     return NULL;
 }
+/* The scale only applies when the compositor starts: end the shell (the UI
+ * launcher starts it again) after this app has quit, so it is not killed with it. */
+static void refresh(void);
+static gboolean restart_ui(gpointer data)
+{
+    GDir *dir = g_dir_open("/proc", 0, NULL);
+    const char *name; gboolean sent = FALSE;
+    while (dir && (name = g_dir_read_name(dir))) {
+        if (!g_ascii_isdigit(*name)) continue;
+        g_autofree char *path = g_build_filename("/proc", name, "comm", NULL);
+        g_autofree char *comm = NULL;
+        if (g_file_get_contents(path, &comm, NULL, NULL) && g_str_equal(g_strstrip(comm), "bananui-shell"))
+            sent = kill(atoi(name), SIGTERM) == 0 || sent;
+    }
+    if (dir) g_dir_close(dir);
+    if (!sent) { message("再起動できません。電源を入れ直すと反映されます"); refresh(); return G_SOURCE_REMOVE; }
+    g_main_loop_quit(app.loop);
+    return G_SOURCE_REMOVE;
+}
 static gboolean send_audio(const char *command)
 {
     int fd = open(env_path("BANANUI_AUDIO_REQUEST", "/run/bananui/audio-request"), O_WRONLY | O_NONBLOCK | O_CLOEXEC);
@@ -446,8 +465,10 @@ static int keydown(void *param, void *data)
         else if (app.page == SCALE && sym == XKB_KEY_Return) {
             g_autofree char *v = current_scale();
             if (g_ascii_strtod(v, NULL) == g_ascii_strtod(scales[n], NULL)) message("いまの大きさです");
-            else if (save(app.system_shell, "display", "scale", scales[n]))
-                message("保存しました。画面の再起動が必要です");
+            else if (save(app.system_shell, "display", "scale", scales[n])) {
+                message("画面を再起動して反映します");
+                g_timeout_add(500, restart_ui, NULL);
+            }
         }
         else if (app.page == CELLULAR && sym == XKB_KEY_Return) {
             if (n == 0) {
@@ -520,7 +541,7 @@ static int render(void *param, void *data)
             app.page == SLEEP_LID ? "閉じてからの時間" : "無操作になってからの時間");
     } else if (app.page == SCALE) {
         g_autofree char *value = current_scale();
-        note = g_strdup_printf("設定値：%s 倍\n反映には画面の再起動が必要です", value);
+        note = g_strdup_printf("設定値：%s 倍\n決定すると画面を再起動します", value);
     }
     double bottom = ui_background(app.wnd, titles[app.page], note ? note : app.page == VOLUME ? "←→：変更" : "");
     if (app.status && *app.status) {

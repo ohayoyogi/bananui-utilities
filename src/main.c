@@ -125,13 +125,19 @@ static void back(void)
 }
 static int keydown(void *param,void *data)
 {
-    xkb_keysym_t sym=((bKeyEvent*)param)->sym;
+    bKeyEvent *event=param;
+    xkb_keysym_t sym=event->sym;
     gboolean left=sym==BANANUI_KEY_SoftLeft || sym==XKB_KEY_F1;
     gboolean right=sym==BANANUI_KEY_SoftRight || sym==XKB_KEY_F2;
     if(sym==BANANUI_KEY_EndCall){g_main_loop_quit(app.loop);return 0;}
     if(app.page==NUMBER || app.page==TEXT){
         if(right || sym==XKB_KEY_Escape){leave_edit();page(app.origin);return 0;}
-        if(sym!=XKB_KEY_Return && !(left && app.page==TEXT))return 1;
+        if(event->is_repeat && sym==XKB_KEY_Return)return 0;
+        if(!app.input->active && sym==XKB_KEY_Return){
+            bFocusBox(app.wnd,app.editor,app.input->box);bRequestFrame(app.wnd);return 0;
+        }
+        if(!app.input->active && sym==BANANUI_KEY_Back){leave_edit();page(app.origin);return 0;}
+        if(app.input->active || !left)return 1;
         g_autofree char *value=bGetInputText(app.input);
         if(app.page==NUMBER){
             g_autofree char *number=sms_normalize(value);const char *digits=*number=='+'?number+1:number;
@@ -183,8 +189,8 @@ static int render(void *param,void *data)
     g_autofree char *name=app.peer?sms_contact_name(app.peer):NULL;
     if(app.page==THREAD){title=name;footer="左：返信　決定：本文　右：削除";}
     if(app.page==DETAIL){title=name;footer=retryable(current())?"左：再送　右：削除　上下：本文":"左：返信　右：削除　上下：本文";}
-    if(app.page==NUMBER){title="宛先を入力";footer="決定：本文へ　右：取消";}
-    if(app.page==TEXT){title="本文を入力";footer="左：確認へ　決定：改行　右：取消";}
+    if(app.page==NUMBER){title="宛先を入力";footer=app.input->active?"決定：確定／入力終了　右：取消":"左：本文へ  決定：再編集\n右：取消";}
+    if(app.page==TEXT){title="本文を入力";footer=app.input->active?"左：改行  決定：確定／終了\n右：取消":"左：確認へ  決定：再編集\n右：取消";}
     if(app.page==REVIEW){title="送信内容";footer="決定：編集／確認　右：送信へ";}
     if(app.page==SIM){title="送信する回線";footer="決定：選択　クリア：戻る";}
     if(app.page==SEND_CONFIRM){title="送信しますか";footer="決定：選択　クリア：取消";}
@@ -203,7 +209,7 @@ static int render(void *param,void *data)
             app.input_style.override_clip=1;app.input_style.items.clip=1;
             app.input->box->custom_style=&app.input_style;
         }
-        ui_text(cr,"＃：入力切替　クリア：１文字削除",10,bottom-28,app.wnd->width-20,11);
+        ui_text(cr,"＃：切替　クリア：削除\n長押し：文節削除",10,bottom-35,app.wnd->width-20,11);
         bRenderCard(app.wnd,app.editor);return 1;
     }
     if(app.page==DETAIL){Sms *m=current();if(m){

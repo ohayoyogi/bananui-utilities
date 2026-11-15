@@ -435,12 +435,14 @@ static int keydown(void *param, void *data)
     xkb_keysym_t sym = event->sym;
     if (sym == BANANUI_KEY_EndCall) { g_main_loop_quit(app.loop); return 0; }
     if (app.page == APN) {
-        /* The input takes everything else (text, cursor keys). Back is also Backspace
-         * (BANANUI_KEY_Back): it deletes, and only leaves once the field is empty. */
-        g_autofree char *text = sym == BANANUI_KEY_Back ? bGetInputText(app.input) : NULL;
-        if (sym == XKB_KEY_Return) apn_leave(TRUE);
+        if (event->is_repeat && sym == XKB_KEY_Return) return 0;
+        if (!app.input->active && sym == XKB_KEY_Return) {
+            bFocusBox(app.wnd, app.editor, app.input->box);
+            bRequestFrame(app.wnd); return 0;
+        }
+        if (!app.input->active && (sym == BANANUI_KEY_SoftLeft || sym == XKB_KEY_F1)) apn_leave(TRUE);
         else if (sym == XKB_KEY_Escape || sym == BANANUI_KEY_SoftRight || sym == XKB_KEY_F2 ||
-                 (sym == BANANUI_KEY_Back && text && !*text)) apn_leave(FALSE);
+                 (!app.input->active && sym == BANANUI_KEY_Back)) apn_leave(FALSE);
         else return 1;
         refresh(); bRequestFrame(app.wnd);
         return 0;
@@ -522,11 +524,11 @@ static int render(void *param, void *data)
 {
     static const char *const titles[] = {"設定", "画面とスリープ", "明るさ", "暗くするまで", "消灯するまで", "音量", "キー割り当て", "割り当てる動作", "電池", "無線ＬＡＮ", "端末情報", "閉じたらスリープ", "消灯後にスリープ", "表示サイズ", "モバイルデータ", "APN"};
     if (app.page == APN) {
-        ui_background(app.wnd, titles[app.page], "決定：保存　右ソフト：取消");
+        ui_background(app.wnd, titles[app.page], app.input->active ? "決定：確定／入力終了　右：取消" : "左：保存  決定：再編集\n右：取消");
         cairo_set_source_rgb(app.wnd->renderer, .8, .9, .96);
         ui_text(app.wnd->renderer, "半角英数字・点・ハイフン\n100文字以内（空欄で未設定）", 10, 145, app.wnd->width - 20, 13);
         ui_text(app.wnd->renderer, "数字キー：文字入力\n＃：入力モード切替", 10, 190, app.wnd->width - 20, 13);
-        ui_text(app.wnd->renderer, "クリア：１文字削除\n←→：文字カーソル移動", 10, 235, app.wnd->width - 20, 13);
+        ui_text(app.wnd->renderer, "クリア：削除／長押し：文節削除\n←→：文字カーソル移動", 10, 235, app.wnd->width - 20, 13);
         ui_text(app.wnd->renderer, "通信サービスの再起動後に反映", 10, 280, app.wnd->width - 20, 13);
         if (app.status && *app.status) ui_text(app.wnd->renderer, app.status, 10, 320, app.wnd->width - 20, 13);
         bRenderCard(app.wnd, app.editor);

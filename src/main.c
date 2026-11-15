@@ -4,6 +4,7 @@
 #include <glib-unix.h>
 #include <sys/statvfs.h>
 #include <sys/utsname.h>
+#include <sys/sysinfo.h>
 #include <sys/stat.h>
 #include <sys/file.h>
 #include <ifaddrs.h>
@@ -17,14 +18,14 @@
 #include <errno.h>
 #include <string.h>
 
-enum Page { HOME, DISPLAY, BRIGHTNESS, DIM, BLANK, VOLUME, KEYS, ACTIONS, BATTERY, WIFI, INFO, SLEEP, SLEEP_LID, SLEEP_IDLE, SCALE, CELLULAR, APN };
+enum Page { HOME, DISPLAY, BRIGHTNESS, DIM, BLANK, VOLUME, KEYS, ACTIONS, BATTERY, WIFI, INFO, SLEEP_LID, SLEEP_IDLE, SCALE, CELLULAR, APN };
 static struct {
     bWindow *wnd;
     GMainLoop *loop;
     GPtrArray *rows, *apps;
     enum Page page;
     int selected, parent_selected, key;
-    char *shell, *audio, *status;
+    char *shell, *system_shell, *wroomd, *audio, *status;
     bCard *editor;          /* the APN page: one single-line input */
     bInputWidget *input;
 } app;
@@ -32,11 +33,10 @@ static const int times[] = {15, 30, 60, 120, 0};
 /* System sleep (suspend-to-idle): seconds after closing, and after the display goes off */
 static const int lid_times[] = {10, 30, 60, 0};
 static const int idle_times[] = {60, 300, 600, 1800, 0};
-/* Output scale ([display] scale= in the system shell.ini, read by the UI launcher
- * when the UI starts): 2 lays the UI out 240 wide, as bananui is designed for. */
+/* Persist the existing launcher scale setting. The shell has no live reload for
+ * it. Keep the established choices; 2 gives a 240-wide layout on the phone. */
 static const char *const scales[] = {"1.75", "2", "2.25", "2.5"};
 static const char *const scale_labels[] = {"小さめ（1.75 倍）", "標準（2 倍）", "大きめ（2.25 倍）", "特大（2.5 倍）"};
-#define SYSTEM_SHELL_INI "/etc/bananui/shell.ini"
 static const char *const key_names[] = {"f1", "f2", "f3", "side"};
 static const char *const key_labels[] = {"F1", "F2", "F3", "側面キー"};
 
@@ -69,6 +69,7 @@ static int integer(const char *path, const char *group, const char *key, int fal
     GError *error = NULL;
     int n = g_key_file_get_integer(file, group, key, &error);
     if (error) { n = fallback; g_error_free(error); }
+    if (n < 0) n = fallback;
     g_key_file_unref(file);
     return n;
 }
@@ -97,7 +98,7 @@ static gboolean save(const char *path, const char *group, const char *key, const
 }
 static char *current_scale(void)
 {
-    GKeyFile *file = load(SYSTEM_SHELL_INI);
+    GKeyFile *file = load(app.system_shell);
     char *value = g_key_file_get_string(file, "display", "scale", NULL);
     g_key_file_unref(file);
     return value ? g_strstrip(value) : g_strdup("2");
@@ -107,25 +108,6 @@ static const char *scale_label(const char *value)
     for (guint i = 0; i < G_N_ELEMENTS(scales); i++)
         if (g_ascii_strtod(value, NULL) == g_ascii_strtod(scales[i], NULL)) return scale_labels[i];
     return NULL;
-}
-/* The scale only applies when the compositor starts: end the shell (the UI
- * launcher starts it again) after this app has quit, so it is not killed with it. */
-static void refresh(void);
-static gboolean restart_ui(gpointer data)
-{
-    GDir *dir = g_dir_open("/proc", 0, NULL);
-    const char *name; gboolean sent = FALSE;
-    while (dir && (name = g_dir_read_name(dir))) {
-        if (!g_ascii_isdigit(*name)) continue;
-        g_autofree char *path = g_build_filename("/proc", name, "comm", NULL);
-        g_autofree char *comm = NULL;
-        if (g_file_get_contents(path, &comm, NULL, NULL) && g_str_equal(g_strstrip(comm), "bananui-shell"))
-            sent = kill(atoi(name), SIGTERM) == 0 || sent;
-    }
-    if (dir) g_dir_close(dir);
-    if (!sent) { message("再起動できません。電源を入れ直すと反映されます"); refresh(); return G_SOURCE_REMOVE; }
-    g_main_loop_quit(app.loop);
-    return G_SOURCE_REMOVE;
 }
 static gboolean send_audio(const char *command)
 {
@@ -171,7 +153,7 @@ static void brightness_rows(void)
     if (!found) row("バックライトを取得できません");
     for (int n = 10; n <= 100; n += 10) row("%d %% に設定", n);
 }
-static void battery_rows(void)
+static void battery_rows(gboolean detail)
 {
     const char *root = env_path("BANANUI_POWER_SUPPLY_DIR", "/sys/class/power_supply");
     GDir *dir = g_dir_open(root, 0, NULL);
@@ -189,10 +171,12 @@ static void battery_rows(void)
             row("残量　%s%s", cap, g_ascii_isdigit(*cap) ? " %" : "");
             if (g_ascii_isdigit(*volt)) row("電圧　%.3f V", g_ascii_strtod(volt, NULL) / 1000000.0);
             else row("電圧　取得できません");
-            row("状態　%s", jp);
-            if (*temp == '-' || g_ascii_isdigit(*temp)) row("温度　%.1f ℃", g_ascii_strtod(temp, NULL) / 10.0);
-            else row("温度　取得できません");
-        } else if (g_str_equal(name, "smb1357")) {
+            if (detail) {
+                row("状態　%s", jp);
+                if (*temp == '-' || g_ascii_isdigit(*temp)) row("温度　%.1f ℃", g_ascii_strtod(temp, NULL) / 10.0);
+                else row("温度　取得できません");
+            }
+        } else if (detail && g_str_equal(name, "smb1357")) {
             g_autofree char *online = read_value(base, "online");
             row("充電器　%s", g_str_equal(online, "1") ? "接続中" : g_str_equal(online, "0") ? "未接続" : "不明");
             row("充電器の状態　%s", jp);
@@ -230,19 +214,21 @@ static char *string(const char *path, const char *group, const char *key)
     g_key_file_unref(file);
     return value ? g_strstrip(value) : g_strdup("");
 }
-/* Mobile data and airplane mode live in shell.ini ([cellular] data, apn; [radio]
- * airplane); the shell watches the file and starts or stops the data call (through
- * wroomd), the modem's radio and Wi-Fi/Bluetooth to match. */
+/* The daemon inherits its default APN at startup. Data/radio switches remain in
+ * shell.ini and are reconciled live by the shell. */
 static void cellular_rows(void)
 {
     gboolean airplane = boolean(app.shell, "radio", "airplane");
-    g_autofree char *apn = string(app.shell, "cellular", "apn");
+    g_autofree char *apn = defaults_get_apn(app.wroomd, NULL);
     g_autofree char *addr = ipv4_address("wwan0");
     row("モバイルデータ　%s%s", boolean(app.shell, "cellular", "data") ? "オン" : "オフ", airplane ? "（機内モード中）" : "");
-    row("APN\n%s", *apn ? apn : "未設定（端末の既定）");
+    row("APN\n%s", !apn ? "設定を読み取れません" : *apn ? apn : "未設定");
     row("接続状態　%s", addr ? "接続中" : "未接続");
     row("IPv4　%s", addr ? addr : "未取得");
     row("機内モード　%s", airplane ? "オン" : "オフ");
+    row("APN の反映\n通信サービスの再起動後");
+    g_autofree char *override = string(app.shell, "cellular", "apn");
+    if (*override) row("個別指定あり\nシェル側の APN が優先されます");
 }
 static void apn_edit(void)
 {
@@ -253,7 +239,8 @@ static void apn_edit(void)
         bAddBox(app.editor->box, app.input->box);
         bTranslateCard(app.editor, 0, 60, 0); /* below the title bar */
     }
-    g_autofree char *apn = string(app.shell, "cellular", "apn");
+    g_autofree char *apn = defaults_get_apn(app.wroomd, NULL);
+    if (!apn) { message("APN の設定形式を読み取れません"); return; }
     bSetInputText(app.input, apn);
     app.page = APN; message("");
     bFocusCard(app.wnd, app.editor);
@@ -264,12 +251,40 @@ static void apn_leave(gboolean keep)
     if (keep) {
         g_autofree char *text = bGetInputText(app.input);
         g_strstrip(text);
-        if (strpbrk(text, " \t\r\n[]=")) { message("APN に使えない文字があります"); return; }
-        save(app.shell, "cellular", "apn", text);
+        GError *error = NULL;
+        if (!defaults_set_apn(app.wroomd, text, &error)) {
+            message(g_error_matches(error, G_FILE_ERROR, G_FILE_ERROR_INVAL) ?
+                "APN は半角英数字・点・ハイフンの100文字以内です" :
+                "保存できません。設定ファイルを確認してください");
+            g_clear_error(&error);
+            return;
+        }
+        message("保存しました。通信サービスの再起動後に反映されます");
     }
     bUnfocusCard(app.wnd, app.editor);
     app.page = CELLULAR; app.selected = 1;
     if (!keep) message("");
+}
+static char *time_label(int seconds)
+{
+    if (!seconds) return g_strdup("しない");
+    if (seconds % 60 == 0) return g_strdup_printf("%d 分", seconds / 60);
+    return g_strdup_printf("%d 秒", seconds);
+}
+static const char *time_key(enum Page page)
+{
+    return page == DIM ? "dim-after" : page == BLANK ? "blank-after" :
+        page == SLEEP_LID ? "suspend-on-close" : "suspend-after-blank";
+}
+static int current_time(enum Page page)
+{
+    return integer(app.shell, "power", time_key(page),
+        page == DIM ? 15 : page == BLANK ? 30 : page == SLEEP_LID ? 10 : 60);
+}
+static void time_row(const char *label, enum Page page)
+{
+    g_autofree char *value = time_label(current_time(page));
+    row("%s\n%s", label, value);
 }
 static void wifi_rows(void)
 {
@@ -296,28 +311,24 @@ static void refresh(void)
     g_ptr_array_set_size(app.rows, 0);
     switch (app.page) {
     case HOME:
-        row("画面"); row("スリープ"); row("音量"); row("キー割り当て"); row("電池"); row("WiFi"); row("モバイルデータ"); row("端末情報"); break;
+        row("画面とスリープ"); row("音量"); row("キー割り当て"); row("電池"); row("無線ＬＡＮ"); row("モバイルデータ"); row("端末情報"); break;
     case DISPLAY:
         row("明るさ");
         { g_autofree char *v = current_scale(); const char *label = scale_label(v);
-          if (label) row("表示の大きさ　%s", label); else row("表示の大きさ　%s 倍", v); }
-        { int d = integer(app.shell, "power", "dim-after", 15), b = integer(app.shell, "power", "blank-after", 30);
-          if (d) row("暗くするまで　%d 秒", d); else row("暗くする　しない");
-          if (b) row("消灯するまで　%d 秒", b); else row("消灯する　しない"); }
+          if (label) row("表示サイズ\n%s", label); else row("表示サイズ\n%s 倍", v); }
+        time_row("暗くするまで", DIM);
+        time_row("消灯するまで", BLANK);
+        time_row("消灯後にスリープ", SLEEP_IDLE);
+        time_row("閉じたらスリープ", SLEEP_LID);
         break;
-    case SLEEP:
-        { int l = integer(app.shell, "power", "suspend-on-close", 10), b = integer(app.shell, "power", "suspend-after-blank", 60);
-          if (l) row("閉じてから　%d 秒後", l); else row("閉じたとき　しない");
-          if (b) row("消灯してから　%d 分後", b / 60); else row("消灯したとき　しない"); }
-        break;
-    case SLEEP_LID:
-        for (guint i = 0; i < G_N_ELEMENTS(lid_times); i++) {
-            if (lid_times[i]) row("%d 秒後", lid_times[i]); else row("しない");
+    case SLEEP_LID: case SLEEP_IDLE: case DIM: case BLANK: {
+        const int *choices = app.page == SLEEP_LID ? lid_times : app.page == SLEEP_IDLE ? idle_times : times;
+        guint count = app.page == SLEEP_LID ? G_N_ELEMENTS(lid_times) : app.page == SLEEP_IDLE ? G_N_ELEMENTS(idle_times) : G_N_ELEMENTS(times);
+        for (guint i = 0; i < count; i++) {
+            g_autofree char *label = time_label(choices[i]);
+            row("%s%s", label, choices[i] == current_time(app.page) ? "　✓" : "");
         } break;
-    case SLEEP_IDLE:
-        for (guint i = 0; i < G_N_ELEMENTS(idle_times); i++) {
-            if (idle_times[i]) row("%d 分後", idle_times[i] / 60); else row("しない");
-        } break;
+    }
     case SCALE: {
         g_autofree char *v = current_scale();
         for (guint i = 0; i < G_N_ELEMENTS(scales); i++)
@@ -325,10 +336,6 @@ static void refresh(void)
         break;
     }
     case BRIGHTNESS: brightness_rows(); break;
-    case DIM: case BLANK:
-        for (guint i = 0; i < G_N_ELEMENTS(times); i++) {
-            if (times[i]) row("%d 秒", times[i]); else row("しない");
-        } break;
     case VOLUME: {
         int n = CLAMP(integer(app.audio, "volume", "master", 5), 0, 10);
         GKeyFile *file = load(app.audio);
@@ -345,14 +352,19 @@ static void refresh(void)
         row("ホーム"); row("アプリ切替"); row("何もしない");
         for (guint i = 0; i < app.apps->len; i++) row("%s", g_app_info_get_display_name(g_ptr_array_index(app.apps, i)));
         break;
-    case BATTERY: battery_rows(); break;
+    case BATTERY: battery_rows(TRUE); break;
     case WIFI: wifi_rows(); break;
     case CELLULAR: cellular_rows(); break;
     case APN: break;
     case INFO: {
-        struct utsname u; struct statvfs fs;
+        struct utsname u; struct statvfs fs; struct sysinfo info;
         if (uname(&u) == 0) row("カーネル\n%s", u.release);
-        row("設定　0.1.0"); row("bananui　2.0.0"); row("シェル　0.2.0");
+        else row("カーネル　取得できません");
+        if (sysinfo(&info) == 0) {
+            long s = MAX(0L, info.uptime);
+            row("起動からの時間\n%ld 日 %ld 時間 %ld 分", s / 86400, s / 3600 % 24, s / 60 % 60);
+        } else row("起動からの時間　取得できません");
+        battery_rows(FALSE);
         if (statvfs("/", &fs) == 0) row("空き容量（/）\n%.1f GiB", (double)fs.f_bavail * fs.f_frsize / (1024.0 * 1024 * 1024));
         else row("空き容量　取得できません");
         break;
@@ -408,7 +420,8 @@ static int keydown(void *param, void *data)
          * (BANANUI_KEY_Back): it deletes, and only leaves once the field is empty. */
         g_autofree char *text = sym == BANANUI_KEY_Back ? bGetInputText(app.input) : NULL;
         if (sym == XKB_KEY_Return) apn_leave(TRUE);
-        else if (sym == XKB_KEY_Escape || (sym == BANANUI_KEY_Back && text && !*text)) apn_leave(FALSE);
+        else if (sym == XKB_KEY_Escape || sym == BANANUI_KEY_SoftRight || sym == XKB_KEY_F2 ||
+                 (sym == BANANUI_KEY_Back && text && !*text)) apn_leave(FALSE);
         else return 1;
         refresh(); bRequestFrame(app.wnd);
         return 0;
@@ -417,25 +430,25 @@ static int keydown(void *param, void *data)
         if (app.page == HOME) g_main_loop_quit(app.loop);
         else if (app.page == ACTIONS) { open_page(KEYS); app.selected = app.key; }
         else if (app.page == BRIGHTNESS || app.page == SCALE || app.page == DIM || app.page == BLANK) { int n = app.page == SCALE ? 1 : app.page == DIM ? 2 : app.page == BLANK ? 3 : 0; open_page(DISPLAY); app.selected = n; }
-        else if (app.page == SLEEP_LID || app.page == SLEEP_IDLE) { int n = app.page == SLEEP_IDLE; open_page(SLEEP); app.selected = n; }
+        else if (app.page == SLEEP_LID || app.page == SLEEP_IDLE) { int n = app.page == SLEEP_IDLE ? 4 : 5; open_page(DISPLAY); app.selected = n; }
         else { int n = app.parent_selected; open_page(HOME); app.selected = n; }
     } else if (sym == XKB_KEY_Up) app.selected = MAX(0, app.selected - 1);
     else if (sym == XKB_KEY_Down) app.selected = MIN((int)app.rows->len - 1, app.selected + 1);
     else if (sym == XKB_KEY_Return || sym == XKB_KEY_Left || sym == XKB_KEY_Right) {
         int n = app.selected;
         if (app.page == HOME && sym == XKB_KEY_Return) {
-            static const enum Page pages[] = {DISPLAY, SLEEP, VOLUME, KEYS, BATTERY, WIFI, CELLULAR, INFO};
+            static const enum Page pages[] = {DISPLAY, VOLUME, KEYS, BATTERY, WIFI, CELLULAR, INFO};
             app.parent_selected = n; open_page(pages[n]);
-        } else if (app.page == DISPLAY && sym == XKB_KEY_Return) open_page(n == 0 ? BRIGHTNESS : n == 1 ? SCALE : n == 2 ? DIM : BLANK);
+        } else if (app.page == DISPLAY && sym == XKB_KEY_Return) {
+            static const enum Page pages[] = {BRIGHTNESS, SCALE, DIM, BLANK, SLEEP_IDLE, SLEEP_LID};
+            open_page(pages[n]);
+        }
         else if (app.page == SCALE && sym == XKB_KEY_Return) {
             g_autofree char *v = current_scale();
             if (g_ascii_strtod(v, NULL) == g_ascii_strtod(scales[n], NULL)) message("いまの大きさです");
-            else if (save(SYSTEM_SHELL_INI, "display", "scale", scales[n])) {
-                message("画面を再起動して反映します");
-                g_timeout_add(500, restart_ui, NULL);
-            }
+            else if (save(app.system_shell, "display", "scale", scales[n]))
+                message("保存しました。画面の再起動が必要です");
         }
-        else if (app.page == SLEEP && sym == XKB_KEY_Return) open_page(n == 0 ? SLEEP_LID : SLEEP_IDLE);
         else if (app.page == CELLULAR && sym == XKB_KEY_Return) {
             if (n == 0) {
                 gboolean on = !boolean(app.shell, "cellular", "data");
@@ -451,7 +464,7 @@ static int keydown(void *param, void *data)
         else if ((app.page == SLEEP_LID || app.page == SLEEP_IDLE) && sym == XKB_KEY_Return) {
             gboolean lid = app.page == SLEEP_LID;
             g_autofree char *v = g_strdup_printf("%d", lid ? lid_times[n] : idle_times[n]);
-            if (save(app.shell, "power", lid ? "suspend-on-close" : "suspend-after-blank", v)) { app.page = SLEEP; app.selected = lid ? 0 : 1; }
+            if (save(app.shell, "power", time_key(app.page), v)) { app.page = DISPLAY; app.selected = lid ? 5 : 4; }
         }
         else if (app.page == BRIGHTNESS && sym == XKB_KEY_Return && n > 0) set_brightness(n * 10);
         else if ((app.page == DIM || app.page == BLANK) && sym == XKB_KEY_Return) {
@@ -486,17 +499,30 @@ static int keydown(void *param, void *data)
 }
 static int render(void *param, void *data)
 {
-    static const char *const titles[] = {"設定", "画面", "明るさ", "暗くするまで", "消灯するまで", "音量", "キー割り当て", "割り当てる動作", "電池", "WiFi", "端末情報", "スリープ", "閉じたらスリープ", "消灯後にスリープ", "表示の大きさ", "モバイルデータ", "APN"};
+    static const char *const titles[] = {"設定", "画面とスリープ", "明るさ", "暗くするまで", "消灯するまで", "音量", "キー割り当て", "割り当てる動作", "電池", "無線ＬＡＮ", "端末情報", "閉じたらスリープ", "消灯後にスリープ", "表示サイズ", "モバイルデータ", "APN"};
     if (app.page == APN) {
-        ui_background(app.wnd, titles[app.page], "");
+        ui_background(app.wnd, titles[app.page], "決定：保存　右ソフト：取消");
         cairo_set_source_rgb(app.wnd->renderer, .8, .9, .96);
-        ui_text(app.wnd->renderer, "空にすると端末の既定の APN を使います", 10, 120, app.wnd->width - 20, 13);
-        if (app.status && *app.status) ui_text(app.wnd->renderer, app.status, 10, 160, app.wnd->width - 20, 13);
+        ui_text(app.wnd->renderer, "半角英数字・点・ハイフン\n100文字以内（空欄で未設定）", 10, 145, app.wnd->width - 20, 13);
+        ui_text(app.wnd->renderer, "数字キー：文字入力\n＃：入力モード切替", 10, 190, app.wnd->width - 20, 13);
+        ui_text(app.wnd->renderer, "クリア：１文字削除\n←→：文字カーソル移動", 10, 235, app.wnd->width - 20, 13);
+        ui_text(app.wnd->renderer, "通信サービスの再起動後に反映", 10, 280, app.wnd->width - 20, 13);
+        if (app.status && *app.status) ui_text(app.wnd->renderer, app.status, 10, 320, app.wnd->width - 20, 13);
         bRenderCard(app.wnd, app.editor);
         return 1;
     }
     /* Up/Down, Enter and Back need no help; only what a page does differently. */
-    double bottom = ui_background(app.wnd, titles[app.page], app.page == VOLUME ? "←→：変更" : "");
+    g_autofree char *note = NULL;
+    if (app.page == DIM || app.page == BLANK || app.page == SLEEP_IDLE || app.page == SLEEP_LID) {
+        g_autofree char *value = time_label(current_time(app.page));
+        note = g_strdup_printf("現在：%s\n%s", value,
+            app.page == SLEEP_IDLE ? "消灯してからの時間" :
+            app.page == SLEEP_LID ? "閉じてからの時間" : "無操作になってからの時間");
+    } else if (app.page == SCALE) {
+        g_autofree char *value = current_scale();
+        note = g_strdup_printf("設定値：%s 倍\n反映には画面の再起動が必要です", value);
+    }
+    double bottom = ui_background(app.wnd, titles[app.page], note ? note : app.page == VOLUME ? "←→：変更" : "");
     if (app.status && *app.status) {
         cairo_t *cr = app.wnd->renderer;
         int h = ui_text_height(cr, app.status, app.wnd->width - 20, 12, FALSE);
@@ -535,8 +561,10 @@ int main(void)
     g_list_free_full(apps, g_object_unref);
     g_ptr_array_sort(app.apps, compare_apps);
     char *user = g_build_filename(g_get_user_config_dir(), "bananui", "shell.ini", NULL);
-    app.shell = g_file_test(user, G_FILE_TEST_EXISTS) ? user : g_strdup("/etc/bananui/shell.ini");
+    app.system_shell = g_strdup(env_path("BANANUI_SYSTEM_SHELL_CONFIG", "/etc/bananui/shell.ini"));
+    app.shell = g_file_test(user, G_FILE_TEST_EXISTS) ? user : g_strdup(app.system_shell);
     if (app.shell != user) g_free(user);
+    app.wroomd = g_strdup(env_path("BANANUI_WROOMD_CONFIG", "/etc/default/wroomd"));
     app.audio = g_strdup(env_path("BANANUI_AUDIO_CONFIG", "/etc/bananui/audio.ini"));
     app.wnd = bCreateWindow("設定", "kyf31-settings");
     if (!app.wnd) return 1;
@@ -548,6 +576,6 @@ int main(void)
     open_page(HOME); g_main_loop_run(app.loop);
     g_source_remove(timer); bDestroyWindow(app.wnd);
     g_main_loop_unref(app.loop); g_ptr_array_unref(app.rows); g_ptr_array_unref(app.apps);
-    g_free(app.shell); g_free(app.audio); g_free(app.status);
+    g_free(app.shell); g_free(app.system_shell); g_free(app.wroomd); g_free(app.audio); g_free(app.status);
     return 0;
 }

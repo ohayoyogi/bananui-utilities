@@ -85,6 +85,9 @@ FIFO の利用自体は測位の参照を追加しないため、ツール利用
 
 ```sh
 meson test -C build --print-errorlogs
+cc -shared -fPIC ../tools/headless-shm.c -o build/headless-shm.so -ldl
+mkdir -p -m 700 /tmp/xdg-gps/shm
+BANANUI_TEST_SHM_DIR=/tmp/xdg-gps/shm LD_PRELOAD=/work/bananui-src/gps-app/build/headless-shm.so \
 SHOT_RUNTIME_DIR=/tmp/xdg-gps \
  APP='/work/bananui-src/gps-app/build/fake-loc --demo /work/bananui-src/gps-app/build/kyf31-locd /work/bananui-src/gps-app/build/kyf31-gps' \
  /work/bananui-src/tools/shot.sh /work/bananui-src/shots/gps/gps '-k F1'
@@ -97,6 +100,6 @@ SHOT_RUNTIME_DIR=/tmp/xdg-gps \
 テストは実パケットとの完全比較、複数利用者・入れ子の開始・過剰停止・切断、
 開始途中での停止、モデム再告知、古い削除通知、測位文出力、通知間隔、
 デーモン終了時の停止を確認します。
-すべての座標データは架空の北緯35度・東経135度です。
+座標データは35度・135度等の架空の値です。
 
 GPL-3.0-or-later。描画補助は同じツリーの messages-app の `ui.h` に基づきます。

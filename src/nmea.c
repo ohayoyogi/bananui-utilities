@@ -131,9 +131,15 @@ gboolean nmea_parse(Nmea *n, const char *sentence, gint64 now)
 void nmea_expire(Nmea *n, gint64 now)
 {
     if (n->last_position && now-n->last_position>5*G_USEC_PER_SEC) { nofix(n); n->hdop=NAN; n->used=0; }
-    for (guint i=0;i<G_N_ELEMENTS(n->sky);i++) if (n->sky[i].seen && now-n->sky[i].seen>15*G_USEC_PER_SEC) {
-        memset(&n->sky[i],0,sizeof(Sky));memset(n->used_prn[i],0,sizeof(n->used_prn[i]));
+    guint dimension=2;
+    for (guint i=0;i<G_N_ELEMENTS(n->sky);i++) {
+        if (n->sky[i].seen && now-n->sky[i].seen>15*G_USEC_PER_SEC) memset(&n->sky[i],0,sizeof(Sky));
+        if (n->gsa_seen[i] && now-n->gsa_seen[i]>15*G_USEC_PER_SEC) {
+            memset(n->used_prn[i],0,sizeof(n->used_prn[i]));n->dimensions[i]=0;n->gsa_seen[i]=0;
+        }
+        dimension=MAX(dimension,n->dimensions[i]);
     }
+    if (n->fix) n->fix=dimension;
 }
 guint nmea_satellites(const Nmea *n, Satellite *out, guint capacity)
 {

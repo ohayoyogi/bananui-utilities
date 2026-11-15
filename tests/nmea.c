@@ -45,6 +45,10 @@ static void satellites(void)
     parse("GLGSV,1,1,00");g_assert_cmpuint(nmea_satellites(&n,sats,SAT_MAX),==,5);
     g_autofree char *s=sentence("GPGSV,2,2,05,05,60,300,40");g_assert_false(nmea_parse(&n,s,now));
     nmea_expire(&n,now+16*G_USEC_PER_SEC);g_assert_cmpuint(nmea_satellites(&n,sats,SAT_MAX),==,0);
+    now+=16*G_USEC_PER_SEC;
+    parse("GPGGA,120016,3500,N,13500,E,1,01,1,12,M,0,M,,");
+    parse("GPGSV,1,1,01,01,45,100,30");nmea_satellites(&n,sats,SAT_MAX);g_assert_false(sats[0].used);
+    g_assert_cmpuint(n.fix,==,2);
 }
 int main(int argc,char **argv)
 {g_test_init(&argc,&argv,NULL);g_test_add_func("/nmea/fix",fix);g_test_add_func("/nmea/invalid-empty",invalid);g_test_add_func("/nmea/gps-glonass-gsv",satellites);return g_test_run();}

@@ -9,6 +9,7 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <string.h>
+#include <locale.h>
 static int server;
 static guint32 port=35;
 static guint16 txn;
@@ -109,6 +110,7 @@ static void app_exit(GObject *object,GAsyncResult *result,gpointer data)
 {g_subprocess_wait_finish(G_SUBPROCESS(object),result,NULL);g_main_loop_quit(demo_loop);}
 int main(int argc,char **argv)
 {
+    setlocale(LC_ALL,"");
     gboolean demo=argc==4 && g_str_equal(argv[1],"--demo");g_assert_true(demo || argc==2);
     signal(SIGPIPE,SIG_IGN);int pair[2];g_assert_cmpint(socketpair(AF_UNIX,SOCK_DGRAM|SOCK_CLOEXEC,0,pair),==,0);server=pair[0];
     g_autofree char *dir=g_dir_make_tmp("gps-test-XXXXXX",NULL),*fifo=g_build_filename(dir,"nmea",NULL),*fifo_arg=g_strconcat("--nmea-fifo=",fifo,NULL);

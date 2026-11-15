@@ -24,6 +24,7 @@ static struct {
 static void reconcile(void);
 static void schedule_publish(void);
 static void reconnect(void);
+static void forget_server(void);
 static void status(const char *value) {g_free(d.status);d.status=g_strdup(value);schedule_publish();}
 static const char xml[]=
     "<node><interface name='" LOCATION "'>"
@@ -95,7 +96,12 @@ static gboolean request(guint16 command)
     guint len=command==0x21?sizeof(reg):command==0x22?sizeof(start):sizeof(stop);
     if(!++d.txn)++d.txn;
     guint8 packet[64]={0,d.txn&255,d.txn>>8,command&255,command>>8,len,0};memcpy(packet+7,payload,len);
-    if(!loc_transport_send(&d.transport,d.node,d.port,packet,len+7)){status("測位サービスへ送信できません");retry_later();return FALSE;}
+    if(!loc_transport_send(&d.transport,d.node,d.port,packet,len+7)){
+        if(errno==ENETRESET){
+            remove_source(&d.socket_source);loc_transport_close(&d.transport);forget_server();
+        }
+        status("測位サービスへ送信できません");retry_later();return FALSE;
+    }
     d.pending=command;d.pending_txn=d.txn;d.timeout=g_timeout_add_seconds(5,timed_out,NULL);
     if(command==0x22)d.may_run=TRUE;
     if(command==0x23)d.active=FALSE;
@@ -197,12 +203,15 @@ static void qmi(const guint8 *p,gsize len)
 static gboolean socket_ready(gint fd,GIOCondition cond,gpointer data)
 {
     guint8 packet[8192];guint32 node,port;
+    if(cond&(G_IO_ERR|G_IO_HUP|G_IO_NVAL)) {
+        d.socket_source=0;loc_transport_close(&d.transport);forget_server();retry_later();return G_SOURCE_REMOVE;
+    }
     /* Drain a bounded batch to keep bus disconnects and Stop responsive. */
     for(guint i=0;i<64;i++) {
         ssize_t len=loc_transport_receive(&d.transport,&node,&port,packet,sizeof(packet));
         if(len<0 && (errno==EAGAIN || errno==EINTR))return G_SOURCE_CONTINUE;
         if(len<0 && errno==EBADMSG)continue;
-        if(len<0 || !len || (cond&(G_IO_ERR|G_IO_HUP|G_IO_NVAL))) {
+        if(len<0 || !len) {
             d.socket_source=0;loc_transport_close(&d.transport);forget_server();retry_later();return G_SOURCE_REMOVE;
         }
         if(port==LOC_CTRL)control(packet,len);

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "store.h"
 #include "ui.h"
+#include <bananui/systemsoftkeys.h>
 #include <glib-unix.h>
 #include <signal.h>
 #include <locale.h>
@@ -195,6 +196,16 @@ static int render(void *param,void *data)
     if(app.page==SIM){title="送信する回線";footer="決定：選択　クリア：戻る";}
     if(app.page==SEND_CONFIRM){title="送信しますか";footer="決定：選択　クリア：取消";}
     if(app.page==DELETE_THREAD || app.page==DELETE_MESSAGE){title="削除しますか";footer="決定：選択　クリア：取消";}
+    const char *tl="", *tr="", *bl="";
+    if(app.page==LIST){tl="新規";tr="削除";}
+    else if(app.page==THREAD){tl="返信";tr="削除";}
+    else if(app.page==DETAIL){Sms *m=current();if(m && !g_str_equal(m->status,"pending"))tl=retryable(m)?"再送":"返信";tr="削除";}
+    else if(app.page==NUMBER || app.page==TEXT){
+        tr="取消";
+        if(app.input->active && app.page==TEXT)bl="改行";
+        if(!app.input->active)tl=app.page==NUMBER?"本文へ":"確認へ";
+    }else if(app.page==REVIEW)tr="送信へ";
+    if(bSetSystemSoftkeys(app.wnd,tl,tr,bl,"")) footer="";
     build_rows();double bottom=ui_background(app.wnd,title,footer);cairo_t *cr=app.wnd->renderer;
     if(app.notice && *app.notice){bottom-=55;cairo_set_source_rgb(cr,1,.8,.45);ui_text(cr,app.notice,10,bottom,app.wnd->width-20,12);}
     if(app.page==NUMBER || app.page==TEXT){

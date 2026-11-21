@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "location.h"
 #include "ui.h"
+#include <bananui/systemsoftkeys.h>
 #include <glib-unix.h>
 #include <glib/gstdio.h>
 #include <signal.h>
@@ -56,7 +57,9 @@ static const char *system_name(const char *s)
 }
 static int render(void *param,void *data)
 {
-    double bottom=ui_background(app.wnd,app.satellites?"衛星の受信状況":"現在地",app.satellites?"左右：現在地　上下：衛星\n右：終了":"左：衛星　左右：切替\n右：終了　クリア：戻る");
+    const char *footer=app.satellites?"左右：現在地　上下：衛星\n右：終了":"左：衛星　左右：切替\n右：終了　クリア：戻る";
+    if(bSetSystemSoftkeys(app.wnd,app.satellites?"現在地":"衛星","終了","",""))footer="";
+    double bottom=ui_background(app.wnd,app.satellites?"衛星の受信状況":"現在地",footer);
     cairo_t *cr=app.wnd->renderer;g_ptr_array_set_size(app.rows,0);
     g_autofree char *fix=text("Fix"),*utc=text("UTC");
     gboolean valid=app.owner && (g_str_equal(fix,"2D") || g_str_equal(fix,"3D"));

@@ -1,4 +1,5 @@
 #include "ui.h"
+#include <bananui/systemsoftkeys.h>
 #include "ini.h"
 #include <gio/gdesktopappinfo.h>
 #include <glib-unix.h>
@@ -523,8 +524,9 @@ static int keydown(void *param, void *data)
 static int render(void *param, void *data)
 {
     static const char *const titles[] = {"設定", "画面とスリープ", "明るさ", "暗くするまで", "消灯するまで", "音量", "キー割り当て", "割り当てる動作", "電池", "無線ＬＡＮ", "端末情報", "閉じたらスリープ", "消灯後にスリープ", "表示サイズ", "モバイルデータ", "APN"};
+    gboolean system_bar = bSetSystemSoftkeys(app.wnd, app.page == APN && !app.input->active ? "保存" : "", app.page == APN ? "取消" : "", "", "");
     if (app.page == APN) {
-        ui_background(app.wnd, titles[app.page], app.input->active ? "決定：確定／入力終了　右：取消" : "左：保存  決定：再編集\n右：取消");
+        ui_background(app.wnd, titles[app.page], system_bar ? "" : app.input->active ? "決定：確定／入力終了　右：取消" : "左：保存  決定：再編集\n右：取消");
         cairo_set_source_rgb(app.wnd->renderer, .8, .9, .96);
         ui_text(app.wnd->renderer, "半角英数字・点・ハイフン\n100文字以内（空欄で未設定）", 10, 145, app.wnd->width - 20, 13);
         ui_text(app.wnd->renderer, "数字キー：文字入力\n＃：入力モード切替", 10, 190, app.wnd->width - 20, 13);
@@ -545,7 +547,7 @@ static int render(void *param, void *data)
         g_autofree char *value = current_scale();
         note = g_strdup_printf("設定値：%s 倍\n決定すると画面を再起動します", value);
     }
-    double bottom = ui_background(app.wnd, titles[app.page], note ? note : app.page == VOLUME ? "←→：変更" : "");
+    double bottom = ui_background(app.wnd, titles[app.page], note ? note : app.page == VOLUME && !system_bar ? "←→：変更" : "");
     if (app.status && *app.status) {
         cairo_t *cr = app.wnd->renderer;
         int h = ui_text_height(cr, app.status, app.wnd->width - 20, 12, FALSE);

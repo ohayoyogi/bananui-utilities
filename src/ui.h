@@ -38,10 +38,10 @@ static inline void ui_background(bWindow *wnd, const char *title, const char *fo
     cairo_set_source_rgb(cr, .65, .8, .87);
     ui_text(cr, footer, 8, wnd->height - 27, wnd->width - 16, 12);
 }
-static inline void ui_list(bWindow *wnd, GPtrArray *rows, int selected, const char *status)
+static inline void ui_list(bWindow *wnd, GPtrArray *rows, int selected, const char *status, gboolean system_bar)
 {
     cairo_t *cr = wnd->renderer;
-    int visible = MAX(1, (wnd->height - 135) / 48);
+    int visible = MAX(1, (wnd->height - (system_bar ? 108 : 135)) / 48);
     int start = MAX(0, selected - visible + 1);
     for (int i = start; i < (int)rows->len && i < start + visible; i++) {
         int y = 48 + (i - start) * 48;
@@ -62,5 +62,5 @@ static inline void ui_list(bWindow *wnd, GPtrArray *rows, int selected, const ch
         cairo_restore(cr);
     }
     cairo_set_source_rgb(cr, .65, .86, .9);
-    ui_text(cr, status, 10, wnd->height - 76, wnd->width - 20, 12);
+    ui_text(cr, status, 10, wnd->height - (system_bar ? 49 : 76), wnd->width - 20, 12);
 }

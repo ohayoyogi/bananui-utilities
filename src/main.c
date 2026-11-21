@@ -1,4 +1,5 @@
 #include "ui.h"
+#include <bananui/systemsoftkeys.h>
 #include "ppm.h"
 #include <glib-unix.h>
 #include <sys/stat.h>
@@ -168,8 +169,14 @@ static void draw_frame(cairo_t *cr, cairo_surface_t *surface, double x, double y
 static int render(void *param, void *data)
 {
     bWindow *wnd = app.wnd; cairo_t *cr = wnd->renderer;
+    static int previous_gallery = -1;
+    static gboolean system_bar;
+    if (previous_gallery != (int)app.gallery) {
+        system_bar = bSetSystemSoftkeys(wnd, "", app.gallery ? "カメラ" : "写真", "", "");
+        previous_gallery = app.gallery;
+    }
     if (app.gallery) {
-        ui_background(wnd, "撮った写真", "↑↓ 選択　戻る：カメラ");
+        ui_background(wnd, "撮った写真", system_bar ? "" : "↑↓ 選択　戻る：カメラ");
         if (app.photos->len) {
             GPtrArray *rows = g_ptr_array_new_with_free_func(g_free);
             for (guint i = 0; i < app.photos->len; i++) {
@@ -177,7 +184,7 @@ static int render(void *param, void *data)
                 g_autofree char *name = g_path_get_basename(path);
                 g_ptr_array_add(rows, g_strdup_printf("%s\n%s", name, path));
             }
-            ui_list(wnd, rows, MAX(0, app.selected), "この起動中に保存した写真");
+            ui_list(wnd, rows, MAX(0, app.selected), "この起動中に保存した写真", system_bar);
             g_ptr_array_unref(rows);
         } else {
             cairo_set_source_rgb(cr, 1, 1, 1); ui_text(cr, "まだ写真がありません", 12, 65, wnd->width - 24, 15);
@@ -187,12 +194,15 @@ static int render(void *param, void *data)
         draw_frame(cr, app.frame, 0, 0, wnd->width, wnd->height);
         cairo_set_source_rgba(cr, .02, .06, .1, .86);
         cairo_rectangle(cr, 0, 0, wnd->width, 42); cairo_fill(cr);
-        cairo_rectangle(cr, 0, wnd->height - 104, wnd->width, 104); cairo_fill(cr);
+        cairo_rectangle(cr, 0, wnd->height - (system_bar ? 58 : 104), wnd->width, system_bar ? 58 : 104); cairo_fill(cr);
         cairo_set_source_rgb(cr, 1, 1, 1);
         ui_text(cr, app.message, 10, 10, wnd->width - 20, 17);
-        ui_text(cr, app.detail, 10, wnd->height - 96, wnd->width - 20, 13);
-        ui_text(cr, "戻る：終了　決定：撮影", 8, wnd->height - 47, wnd->width - 16, 12);
-        ui_text(cr, "右ソフト：撮った写真", 8, wnd->height - 25, wnd->width - 16, 12);
+        const char *detail = system_bar && g_strcmp0(app.detail, "決定または側面キーで撮影") == 0 ? "" : app.detail;
+        ui_text(cr, detail, 10, wnd->height - (system_bar ? 50 : 96), wnd->width - 20, 13);
+        if (!system_bar) {
+            ui_text(cr, "戻る：終了　決定：撮影", 8, wnd->height - 47, wnd->width - 16, 12);
+            ui_text(cr, "右ソフト：撮った写真", 8, wnd->height - 25, wnd->width - 16, 12);
+        }
         if (app.thumbnail) draw_frame(cr, app.thumbnail, wnd->width - 48, 48, 40, 54);
     }
     return 1;

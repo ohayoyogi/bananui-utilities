@@ -175,6 +175,13 @@ static int render(void *param, void *data)
         system_bar = bSetSystemSoftkeys(wnd, "", app.gallery ? "カメラ" : "写真", "", "");
         previous_gallery = app.gallery;
     }
+    /* Fullscreen ignores the reserved layer-shell zone. Keep drawing above it. */
+    bWindow canvas = *wnd;
+    if (system_bar) canvas.height = MAX(1, canvas.height - 40);
+    wnd = &canvas;
+    cairo_save(cr);
+    cairo_rectangle(cr, 0, 0, wnd->width, wnd->height);
+    cairo_clip(cr);
     if (app.gallery) {
         ui_background(wnd, "撮った写真", system_bar ? "" : "↑↓ 選択　戻る：カメラ");
         if (app.photos->len) {
@@ -205,6 +212,7 @@ static int render(void *param, void *data)
         }
         if (app.thumbnail) draw_frame(cr, app.thumbnail, wnd->width - 48, 48, 40, 54);
     }
+    cairo_restore(cr);
     return 1;
 }
 int main(void)

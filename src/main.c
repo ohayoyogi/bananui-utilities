@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "ui.h"
+#include <bananui/systemsoftkeys.h>
 #include "store.h"
 #include <glib-unix.h>
 #include <locale.h>
@@ -321,6 +322,13 @@ static int render(void *param, void *data)
     Contact *c = current_contact();
     const char *title = app.page == HISTORY || app.page == HDETAIL ? "通話履歴" : app.page == EDIT ? "電話帳の編集" : app.page == FIELD ? field_title(app.field) : app.page == CONFIRM ? "削除の確認" : app.page == MENU ? "メニュー" : app.page == SLOTS ? "発信する回線" : app.page == VALUE ? field_title(app.field) : app.page == SEARCH ? "電話帳を検索" : c && (app.page == DETAIL || app.page == NUMBERS) ? c->name : "電話帳";
     const char *footer = app.page == CONTACTS || app.page == HISTORY ? "左ソフト：メニュー　右ソフト：発信" : app.page == EDIT ? "決定：編集　右ソフト：保存" : app.page == FIELD || app.page == SEARCH ? (app.input->active ? "決定：確定／入力終了　右：取消" : "左：反映  決定：再編集\n右：取消") : app.page == DETAIL || app.page == HDETAIL ? "左ソフト：メニュー　右ソフト：発信" : "決定：選択　クリア：戻る";
+    const char *left = "", *right = "";
+    if (app.page == CONTACTS || app.page == HISTORY || app.page == DETAIL || app.page == HDETAIL) { left = "メニュー"; right = "発信"; }
+    else if (app.page == NUMBERS) right = "発信";
+    else if (app.page == EDIT) right = "保存";
+    else if (app.page == FIELD || app.page == SEARCH) { if (!app.input->active) left = "反映"; right = "取消"; }
+    if ((app.page == CONTACTS && !app.visible->len) || (app.page == HISTORY && !app.history->len)) right = "";
+    if (bSetSystemSoftkeys(app.wnd, left, right, "", "")) footer = "";
     double bottom = ui_background(app.wnd, title, footer);
     cairo_t *cr = app.wnd->renderer;
     if (app.status && *app.status) {

@@ -1,4 +1,5 @@
 #include "ui.h"
+#include <bananui/systemsoftkeys.h>
 #include "channels.h"
 #include "player.h"
 #include <fcntl.h>
@@ -380,7 +381,7 @@ static const char *state_message(PlayerState state)
     }
 }
 
-static void render_tv(bWindow *wnd, cairo_t *cr)
+static void render_tv(bWindow *wnd, cairo_t *cr, gboolean system_bar)
 {
     gint64 now = g_get_monotonic_time();
     PlayerState state = player_state(app.player);
@@ -403,15 +404,17 @@ static void render_tv(bWindow *wnd, cairo_t *cr)
     if (now < app.overlay_until || center || app.tune_timer) {
         cairo_set_source_rgba(cr, .02, .06, .1, .82);
         cairo_rectangle(cr, 0, 0, wnd->width, 42); cairo_fill(cr);
-        cairo_rectangle(cr, 0, wnd->height - 50, wnd->width, 50); cairo_fill(cr);
+        if (!system_bar) { cairo_rectangle(cr, 0, wnd->height - 50, wnd->width, 50); cairo_fill(cr); }
         cairo_set_source_rgb(cr, 1, 1, 1);
         if (c) {
             g_autofree char *title = g_strdup_printf("%dch　%s", c->number, *c->name ? c->name : "（名前なし）");
             ui_line(cr, title, 10, 10, wnd->width - 20, 16);
         } else ui_line(cr, "テレビ", 10, 10, wnd->width - 20, 16);
         cairo_set_source_rgb(cr, .7, .85, .92);
-        ui_text(cr, "↑↓ チャンネル　←→ 音量", 8, wnd->height - 46, wnd->width - 16, 12);
-        ui_text(cr, "右ソフト：一覧", 8, wnd->height - 24, wnd->width - 16, 12);
+        if (!system_bar) {
+            ui_text(cr, "↑↓ チャンネル　←→ 音量", 8, wnd->height - 46, wnd->width - 16, 12);
+            ui_text(cr, "右ソフト：一覧", 8, wnd->height - 24, wnd->width - 16, 12);
+        }
     }
     if (now < app.volume_until) {
         int v = volume_get(NULL);
@@ -428,9 +431,9 @@ static void render_tv(bWindow *wnd, cairo_t *cr)
     }
 }
 
-static void render_list(bWindow *wnd)
+static void render_list(bWindow *wnd, gboolean system_bar)
 {
-    double bottom = ui_background(wnd, "チャンネル", "右ソフト：探し直す");
+    double bottom = ui_background(wnd, "チャンネル", system_bar ? "" : "右ソフト：探し直す");
     if (!app.channels->len) {
         cairo_set_source_rgb(wnd->renderer, 1, 1, 1);
         ui_text(wnd->renderer, "チャンネルがありません", 12, 65, wnd->width - 24, 15);
@@ -473,9 +476,15 @@ static void render_scan(bWindow *wnd)
 static int render(void *param, void *data)
 {
     bWindow *wnd = app.wnd;
-    if (app.page == PAGE_LIST) render_list(wnd);
+    static int previous_page = -1;
+    static gboolean system_bar;
+    if (previous_page != (int)app.page) {
+        system_bar = bSetSystemSoftkeys(wnd, "", app.page == PAGE_LIST ? "再検索" : app.page == PAGE_TV ? "一覧" : "", "", "");
+        previous_page = app.page;
+    }
+    if (app.page == PAGE_LIST) render_list(wnd, system_bar);
     else if (app.page == PAGE_SCAN) render_scan(wnd);
-    else render_tv(wnd, wnd->renderer);
+    else render_tv(wnd, wnd->renderer, system_bar);
     return 1;
 }
 

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "calculator.h"
 #include "ui.h"
+#include <bananui/systemsoftkeys.h>
 #include <glib-unix.h>
 
 typedef struct { GApplication *application; bWindow *window; BuCalculator calculator; guint term, interrupt; } App;
@@ -22,7 +23,8 @@ static int render(void *event, void *data)
   bu_ui_text(cr, "↑ ＋     ↓ −     ← ×     → ÷", 8, 244, window->width - 16, 13, FALSE, PANGO_ALIGN_CENTER, 1);
   bu_ui_text(cr, "＊ 小数点     ＃ 符号切替", 8, 278, window->width - 16, 12, FALSE, PANGO_ALIGN_CENTER, 1);
   bu_ui_text(cr, "クリアキーで一文字消去", 8, 308, window->width - 16, 11, FALSE, PANGO_ALIGN_CENTER, 1);
-  bu_ui_footer(window, "全消去", "計算", "終了");
+  if (!bSetSystemSoftkeys(window, "全消去", "終了", "", ""))
+    bu_ui_footer(window, "全消去", "計算", "終了");
   return 1;
 }
 

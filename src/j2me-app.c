@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "j2me.h"
 #include "ui.h"
+#include <bananui/systemsoftkeys.h>
 #include <glib-unix.h>
 #include <signal.h>
 
@@ -190,6 +191,9 @@ static void refresh(App *a) { launch(a, LIST_OP, NULL, 0, NULL); }
 static int draw(void *event, void *data)
 {
   App *a = data; bWindow *w = a->window; cairo_t *cr = w->renderer; BuJ2meSuite *s = current(a);
+  const char *left = a->op != NONE ? "" : a->page == LIST ? "JAR登録" : a->page == DETAIL ? "起動" : a->page == INSTALL ? "登録" : a->page == REMOVE ? "削除" : "";
+  const char *right = a->op != NONE ? "" : a->page == LIST || a->page == CONFIG ? "終了" : a->page == DETAIL ? "削除" : "戻る";
+  gboolean system_bar = bSetSystemSoftkeys(w, left, right, "", "");
   bu_ui_background(w, "J2MEアプリ", a->op == NONE ? "アプリ一覧・起動・登録" : "処理中");
   if (a->op != NONE || a->page == CONFIG || a->page == ERROR) {
     cairo_set_source_rgb(cr, .8, .88, .95);
@@ -212,7 +216,7 @@ static int draw(void *event, void *data)
     cairo_set_source_rgb(cr, .08, .17, .23); cairo_rectangle(cr, 8, 74, w->width - 16, 86); cairo_fill(cr);
     cairo_set_source_rgb(cr, 1, 1, 1); bu_ui_text(cr, s->name, 14, 82, w->width - 28, 16, TRUE, PANGO_ALIGN_LEFT, 2);
     bu_ui_text(cr, s->vendor, 14, 119, w->width - 28, 11, FALSE, PANGO_ALIGN_LEFT, 1);
-    guint rows = MAX(1, (w->height - 198) / 42);
+    guint rows = MAX(1, (w->height - (system_bar ? 166 : 198)) / 42);
     guint start = (a->midlet / rows) * rows;
     for (guint i = start; i < MIN(s->midlets->len, start + rows); i++) {
       BuJ2meMidlet *m = g_ptr_array_index(s->midlets, i); double y = 170 + 42 * (i - start);
@@ -224,7 +228,7 @@ static int draw(void *event, void *data)
     cairo_set_source_rgb(cr, .75, .86, .94);
     bu_ui_text(cr, a->message ? a->message : "登録済みアプリはありません\n左キーからJARを登録", 12, 118, w->width - 24, 13, FALSE, PANGO_ALIGN_CENTER, 4);
   } else {
-    guint shown = MAX(1, (w->height - 124) / 56), start = (a->selected / shown) * shown;
+    guint shown = MAX(1, (w->height - (system_bar ? 92 : 124)) / 56), start = (a->selected / shown) * shown;
     for (guint i = start; i < MIN(a->suites->len, start + shown); i++) {
       BuJ2meSuite *it = g_ptr_array_index(a->suites, i); double y = 72 + (i - start) * 56;
       cairo_set_source_rgb(cr, i == a->selected ? .14 : .06, i == a->selected ? .32 : .12, .2);
@@ -234,6 +238,7 @@ static int draw(void *event, void *data)
       cairo_set_source_rgb(cr, .66, .81, .9); bu_ui_text(cr, sub, 15, y + 29, w->width - 30, 10, FALSE, PANGO_ALIGN_LEFT, 1);
     }
   }
+  if (system_bar) return 1;
   if (a->page == DETAIL) bu_ui_footer(w, "起動", "選択", "削除");
   else if (a->page == INSTALL) bu_ui_footer(w, "登録", "確認", "戻る");
   else if (a->page == REMOVE) bu_ui_footer(w, "削除", "確認", "戻る");

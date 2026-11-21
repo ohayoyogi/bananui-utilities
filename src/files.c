@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "file-store.h"
 #include "ui.h"
+#include <bananui/systemsoftkeys.h>
 #include <gdk-pixbuf/gdk-pixbuf.h>
 #include <glib-unix.h>
 #include <glib/gstdio.h>
@@ -328,13 +329,16 @@ static void draw_row(App *app, const char *label, const char *detail, int y, gbo
 static int render(void *event, void *data)
 {
   App *app = data; bWindow *window = app->window; cairo_t *cr = window->renderer;
+  const char *left = app->screen == FILE_LIST ? "操作" : app->screen == ACTION_MENU ? "選択" : app->screen == ROOT_LIST ? "開く" : app->screen == EDIT_NAME ? "確定" : app->screen == DELETE_CONFIRM ? "移動" : "";
+  const char *right = app->screen == ROOT_LIST ? "終了" : app->screen == EDIT_NAME || app->screen == DELETE_CONFIRM ? "取消" : "戻る";
+  gboolean system_bar = bSetSystemSoftkeys(window, left, right, "", "");
   Root *root = app->roots->len ? g_ptr_array_index(app->roots, app->root_index) : NULL;
   g_autofree char *relative = app->files ? g_filename_display_name(app->files->relative) : g_strdup("");
   BuFileEntry *shown = app->screen == IMAGE_VIEW ? selected(app) : NULL;
   g_autofree char *subtitle = app->screen == ROOT_LIST ? g_strdup("保存先を選んでください") :
     shown ? g_strdup(shown->display_name) : g_strdup_printf("%s%s%s", root ? root->label : "", *relative ? " / " : "", relative);
   bu_ui_background(window, "データフォルダ", subtitle);
-  guint visible = MAX(1, (window->height - 130) / 57);
+  guint visible = MAX(1, (window->height - (system_bar ? 98 : 130)) / 57);
   if (app->screen == ROOT_LIST || app->screen == FILE_LIST || app->screen == ACTION_MENU) {
     guint current = app->screen == ROOT_LIST ? app->root_index : app->screen == ACTION_MENU ? app->menu_index : app->selected;
     guint count = app->screen == ROOT_LIST ? app->roots->len : app->screen == ACTION_MENU ? G_N_ELEMENTS(menu_labels) : app->entries ? app->entries->len : 0;
@@ -359,18 +363,18 @@ static int render(void *event, void *data)
       draw_row(app, label, detail, 73 + (i - start) * 57, i == current);
     }
     if (!count) { cairo_set_source_rgb(cr, .7, .84, .94); bu_ui_text(cr, "ファイルはありません", 16, 120, window->width - 32, 15, FALSE, PANGO_ALIGN_CENTER, 2); }
-    bu_ui_footer(window, app->screen == FILE_LIST ? "操作" : app->screen == ACTION_MENU ? "選択" : "開く",
+    if (!system_bar) bu_ui_footer(window, app->screen == FILE_LIST ? "操作" : app->screen == ACTION_MENU ? "選択" : "開く",
       app->screen == ACTION_MENU ? "決定" : "開く", app->screen == ROOT_LIST ? "終了" : "戻る");
   } else if (app->screen == EDIT_NAME) {
     cairo_set_source_rgb(cr, 1, 1, 1);
     bu_ui_text(cr, app->rename ? "新しい名前を入力" : "フォルダ名を入力", 12, 76, window->width - 24, 16, TRUE, PANGO_ALIGN_LEFT, 2);
-    bRenderCard(window, app->editor); bu_ui_footer(window, "確定", "確定", "取消");
+    bRenderCard(window, app->editor); if (!system_bar) bu_ui_footer(window, "確定", "確定", "取消");
   } else if (app->screen == DELETE_CONFIRM) {
     BuFileEntry *entry = selected(app); cairo_set_source_rgb(cr, 1, 1, 1);
     bu_ui_text(cr, "ごみ箱へ移しますか？", 12, 90, window->width - 24, 18, TRUE, PANGO_ALIGN_LEFT, 2);
     bu_ui_text(cr, entry ? entry->display_name : "", 12, 153, window->width - 24, 15, FALSE, PANGO_ALIGN_LEFT, 3);
     bu_ui_text(cr, "元の保存先のごみ箱に保管します。", 12, 241, window->width - 24, 12, FALSE, PANGO_ALIGN_LEFT, 3);
-    bu_ui_footer(window, "移動", "移動", "取消");
+    if (!system_bar) bu_ui_footer(window, "移動", "移動", "取消");
   } else if (app->screen == TEXT_VIEW || app->screen == DETAILS) {
     g_autoptr(PangoLayout) layout = pango_cairo_create_layout(cr);
     PangoFontDescription *font = pango_font_description_from_string("Noto Sans CJK JP 12");
@@ -378,18 +382,19 @@ static int render(void *event, void *data)
     pango_layout_set_width(layout, MAX(1, window->width - 24) * PANGO_SCALE);
     pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR); pango_layout_set_text(layout, app->text ? app->text : "", -1);
     pango_layout_get_pixel_size(layout, NULL, &app->text_height);
-    cairo_save(cr); cairo_rectangle(cr, 12, 73, window->width - 24, MAX(1, window->height - 135)); cairo_clip(cr);
+    cairo_save(cr); cairo_rectangle(cr, 12, 73, window->width - 24, MAX(1, window->height - (system_bar ? 103 : 135))); cairo_clip(cr);
     cairo_set_source_rgb(cr, 1, 1, 1); cairo_move_to(cr, 12, 73 - app->text_offset); pango_cairo_show_layout(cr, layout); cairo_restore(cr);
-    bu_ui_footer(window, "", "上下で移動", "戻る");
+    if (!system_bar) bu_ui_footer(window, "", "上下で移動", "戻る");
   } else if (app->screen == IMAGE_VIEW && app->image) {
     double width = cairo_image_surface_get_width(app->image), height = cairo_image_surface_get_height(app->image);
-    double scale = MIN((window->width - 16) / width, MAX(1, window->height - 140) / height);
-    cairo_save(cr); cairo_translate(cr, (window->width - width * scale) / 2, 73 + (window->height - 140 - height * scale) / 2);
+    double available = window->height - (system_bar ? 108 : 140);
+    double scale = MIN((window->width - 16) / width, MAX(1, available) / height);
+    cairo_save(cr); cairo_translate(cr, (window->width - width * scale) / 2, 73 + (available - height * scale) / 2);
     cairo_scale(cr, scale, scale); cairo_set_source_surface(cr, app->image, 0, 0); cairo_paint(cr); cairo_restore(cr);
     g_autofree char *position = image_position(app);
-    bu_ui_footer(window, "", position, "戻る");
+    if (!system_bar) bu_ui_footer(window, "", position, "戻る");
   }
-  if (app->message) { cairo_set_source_rgb(cr, 1, .82, .48); bu_ui_text(cr, app->message, 10, window->height - 64, window->width - 20, 11, FALSE, PANGO_ALIGN_CENTER, 2); }
+  if (app->message) { cairo_set_source_rgb(cr, 1, .82, .48); bu_ui_text(cr, app->message, 10, window->height - (system_bar ? 32 : 64), window->width - 20, 11, FALSE, PANGO_ALIGN_CENTER, 2); }
   return 1;
 }
 /* The shell asked the window to close (EndCall): quit at once. */

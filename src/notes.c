@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "note-store.h"
 #include "ui.h"
+#include <bananui/systemsoftkeys.h>
 #include <glib-unix.h>
 #include <string.h>
 
@@ -248,6 +249,9 @@ static int render(void *event, void *data)
 {
   App *app = data;
   bWindow *window = app->window;
+  const char *left = app->screen == LIST ? "新規" : app->screen == EDIT ? "保存" : app->screen == CONFLICT ? "別名保存" : app->screen == DELETE_NOTE ? "削除" : "決定";
+  const char *right = app->screen == LIST ? (app->notes->len ? "削除" : "") : app->screen == EDIT ? "一覧" : "戻る";
+  gboolean system_bar = bSetSystemSoftkeys(window, left, right, app->screen == EDIT && app->input->active ? "改行" : "", "");
   cairo_t *cr = window->renderer;
   g_autofree char *subtitle = app->screen == EDIT && app->draft ?
     g_strdup_printf("%s · %ld文字", dirty(app) ? "未保存・下書きを自動保存" : "保存済み", g_utf8_strlen(app->draft->text, -1)) :
@@ -256,7 +260,7 @@ static int render(void *event, void *data)
   bu_ui_background(window, "メモ帳", subtitle);
   if (app->screen == EDIT) bRenderCard(window, app->editor);
   else if (app->screen == LIST) {
-    guint visible = MAX(1, (window->height - 130) / 62);
+    guint visible = MAX(1, (window->height - (system_bar ? 98 : 130)) / 62);
     guint start = (app->selected / visible) * visible;
     if (!app->notes->len) {
       cairo_set_source_rgb(cr, .7, .84, .94);
@@ -297,8 +301,9 @@ static int render(void *event, void *data)
   }
   if (app->message) {
     cairo_set_source_rgb(cr, 1, .82, .48);
-    bu_ui_text(cr, app->message, 10, window->height - 62, window->width - 20, 11, FALSE, PANGO_ALIGN_CENTER, 1);
+    bu_ui_text(cr, app->message, 10, window->height - (system_bar ? 30 : 62), window->width - 20, 11, FALSE, PANGO_ALIGN_CENTER, 1);
   }
+  if (system_bar) return 1;
   if (app->screen == LIST) bu_ui_footer(window, "新規", app->notes->len ? "開く" : "", app->notes->len ? "削除" : "");
   else if (app->screen == EDIT) bu_ui_footer(window, "保存", "改行", "一覧");
   else bu_ui_footer(window, app->screen == CONFLICT ? "別名保存" : app->screen == DELETE_NOTE ? "削除" : "決定",

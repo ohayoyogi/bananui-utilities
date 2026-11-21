@@ -482,9 +482,17 @@ static int render(void *param, void *data)
         system_bar = bSetSystemSoftkeys(wnd, "", app.page == PAGE_LIST ? "再検索" : app.page == PAGE_TV ? "一覧" : "", "", "");
         previous_page = app.page;
     }
+    /* Fullscreen ignores the reserved layer-shell zone. Keep drawing above it. */
+    bWindow canvas = *wnd;
+    if (system_bar) canvas.height = MAX(1, canvas.height - 40);
+    wnd = &canvas;
+    cairo_save(wnd->renderer);
+    cairo_rectangle(wnd->renderer, 0, 0, wnd->width, wnd->height);
+    cairo_clip(wnd->renderer);
     if (app.page == PAGE_LIST) render_list(wnd, system_bar);
     else if (app.page == PAGE_SCAN) render_scan(wnd);
     else render_tv(wnd, wnd->renderer, system_bar);
+    cairo_restore(wnd->renderer);
     return 1;
 }
 

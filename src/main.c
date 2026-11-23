@@ -1,6 +1,7 @@
 #include "ui.h"
 #include <bananui/systemsoftkeys.h>
 #include "ini.h"
+#include "manner.h"
 #include <gio/gdesktopappinfo.h>
 #include <glib-unix.h>
 #include <sys/statvfs.h>
@@ -19,7 +20,7 @@
 #include <errno.h>
 #include <string.h>
 
-enum Page { HOME, DISPLAY, BRIGHTNESS, DIM, BLANK, VOLUME, KEYS, ACTIONS, BATTERY, WIFI, INFO, SLEEP_LID, SLEEP_IDLE, SCALE, CELLULAR, APN };
+enum Page { HOME, DISPLAY, BRIGHTNESS, DIM, BLANK, VOLUME, KEYS, ACTIONS, BATTERY, WIFI, INFO, SLEEP_LID, SLEEP_IDLE, SCALE, CELLULAR, APN, MANNER };
 static struct {
     bWindow *wnd;
     GMainLoop *loop;
@@ -27,6 +28,8 @@ static struct {
     enum Page page;
     int selected, parent_selected, key;
     char *shell, *system_shell, *wroomd, *audio, *status;
+    GDBusProxy *feedback;
+    gboolean feedback_loading, feedback_setting;
     bCard *editor;          /* the APN page: one single-line input */
     bInputWidget *input;
 } app;
@@ -113,6 +116,7 @@ static const char *scale_label(const char *value)
 /* The scale only applies when the compositor starts: end the shell (the UI
  * launcher starts it again) after this app has quit, so it is not killed with it. */
 static void refresh(void);
+static gboolean feedback_available(void);
 static gboolean restart_ui(gpointer data)
 {
     GDir *dir = g_dir_open("/proc", 0, NULL);
@@ -331,7 +335,7 @@ static void refresh(void)
     g_ptr_array_set_size(app.rows, 0);
     switch (app.page) {
     case HOME:
-        row("画面とスリープ"); row("音量"); row("キー割り当て"); row("電池"); row("無線ＬＡＮ"); row("モバイルデータ"); row("端末情報"); break;
+        row("画面とスリープ"); row("音量"); row("マナーモード"); row("キー割り当て"); row("電池"); row("無線ＬＡＮ"); row("モバイルデータ"); row("端末情報"); break;
     case DISPLAY:
         row("明るさ");
         { g_autofree char *v = current_scale(); const char *label = scale_label(v);
@@ -353,6 +357,13 @@ static void refresh(void)
         g_autofree char *v = current_scale();
         for (guint i = 0; i < G_N_ELEMENTS(scales); i++)
             row("%s%s", scale_labels[i], g_ascii_strtod(v, NULL) == g_ascii_strtod(scales[i], NULL) ? "　✓" : "");
+        break;
+    }
+    case MANNER: {
+        g_autoptr(GVariant) value = feedback_available() ? g_dbus_proxy_get_cached_property(app.feedback, "Profile") : NULL;
+        int current = value && g_variant_is_of_type(value, G_VARIANT_TYPE_STRING) ? manner_index(g_variant_get_string(value, NULL)) : -1;
+        for (int i = 0; i < MANNER_COUNT; i++)
+            row("%s%s\n%s", manner_label(i), i == current ? "　✓" : "", manner_description(i));
         break;
     }
     case BRIGHTNESS: brightness_rows(); break;
@@ -426,9 +437,70 @@ static void set_brightness(int percent)
     close(lock);
     message(changed && !failed ? "明るさを変更しました" : "明るさを変更できません");
 }
+static gboolean feedback_available(void)
+{
+    g_autofree char *owner = app.feedback ? g_dbus_proxy_get_name_owner(app.feedback) : NULL;
+    return owner != NULL;
+}
+static void feedback_update(void)
+{
+    if (app.page != MANNER) return;
+    if (app.feedback_loading) message("接続中です");
+    else if (!feedback_available()) message("通知サービスに接続できません");
+    else {
+        g_autoptr(GVariant) value = g_dbus_proxy_get_cached_property(app.feedback, "Profile");
+        if (!value || !g_variant_is_of_type(value, G_VARIANT_TYPE_STRING) || manner_index(g_variant_get_string(value, NULL)) < 0)
+            message("現在の設定を取得できません");
+        else message("");
+    }
+    refresh();
+}
+static void feedback_changed(GDBusProxy *proxy, GVariant *changed, const char *const *invalidated, gpointer data)
+{
+    feedback_update();
+}
+static void feedback_owner_changed(GObject *proxy, GParamSpec *pspec, gpointer data)
+{
+    feedback_update();
+}
+static void feedback_ready(GObject *source, GAsyncResult *result, gpointer data)
+{
+    GError *error = NULL;
+    app.feedback = g_dbus_proxy_new_for_bus_finish(result, &error);
+    app.feedback_loading = FALSE;
+    if (app.feedback) {
+        g_dbus_proxy_set_default_timeout(app.feedback, 2000);
+        g_signal_connect(app.feedback, "g-properties-changed", G_CALLBACK(feedback_changed), NULL);
+        g_signal_connect(app.feedback, "notify::g-name-owner", G_CALLBACK(feedback_owner_changed), NULL);
+    }
+    g_clear_error(&error);
+    feedback_update();
+}
+static void feedback_set_done(GObject *source, GAsyncResult *result, gpointer data)
+{
+    GError *error = NULL;
+    g_autoptr(GVariant) reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), result, &error);
+    app.feedback_setting = FALSE;
+    if (app.page == MANNER) {
+        if (!reply) { message("設定を変更できません。通知サービスを確認してください"); refresh(); }
+        else feedback_update();
+    }
+    g_clear_error(&error);
+}
+static void feedback_set(int index)
+{
+    if (!feedback_available() || app.feedback_setting) return;
+    app.feedback_setting = TRUE;
+    message("変更中です");
+    g_dbus_connection_call(g_dbus_proxy_get_connection(app.feedback), "org.sigxcpu.Feedback",
+        "/org/sigxcpu/Feedback", "org.freedesktop.DBus.Properties", "Set",
+        g_variant_new("(ssv)", "org.sigxcpu.Feedback", "Profile", g_variant_new_string(manner_value(index))),
+        NULL, G_DBUS_CALL_FLAGS_NONE, 2000, NULL, feedback_set_done, NULL);
+}
 static void open_page(enum Page page)
 {
     app.page = page; app.selected = 0; message(""); refresh();
+    if (page == MANNER) feedback_update();
 }
 static int keydown(void *param, void *data)
 {
@@ -459,12 +531,13 @@ static int keydown(void *param, void *data)
     else if (sym == XKB_KEY_Return || sym == XKB_KEY_Left || sym == XKB_KEY_Right) {
         int n = app.selected;
         if (app.page == HOME && sym == XKB_KEY_Return) {
-            static const enum Page pages[] = {DISPLAY, VOLUME, KEYS, BATTERY, WIFI, CELLULAR, INFO};
+            static const enum Page pages[] = {DISPLAY, VOLUME, MANNER, KEYS, BATTERY, WIFI, CELLULAR, INFO};
             app.parent_selected = n; open_page(pages[n]);
         } else if (app.page == DISPLAY && sym == XKB_KEY_Return) {
             static const enum Page pages[] = {BRIGHTNESS, SCALE, DIM, BLANK, SLEEP_IDLE, SLEEP_LID};
             open_page(pages[n]);
         }
+        else if (app.page == MANNER && sym == XKB_KEY_Return) feedback_set(n);
         else if (app.page == SCALE && sym == XKB_KEY_Return) {
             g_autofree char *v = current_scale();
             if (g_ascii_strtod(v, NULL) == g_ascii_strtod(scales[n], NULL)) message("いまの大きさです");
@@ -523,7 +596,7 @@ static int keydown(void *param, void *data)
 }
 static int render(void *param, void *data)
 {
-    static const char *const titles[] = {"設定", "画面とスリープ", "明るさ", "暗くするまで", "消灯するまで", "音量", "キー割り当て", "割り当てる動作", "電池", "無線ＬＡＮ", "端末情報", "閉じたらスリープ", "消灯後にスリープ", "表示サイズ", "モバイルデータ", "APN"};
+    static const char *const titles[] = {"設定", "画面とスリープ", "明るさ", "暗くするまで", "消灯するまで", "音量", "キー割り当て", "割り当てる動作", "電池", "無線ＬＡＮ", "端末情報", "閉じたらスリープ", "消灯後にスリープ", "表示サイズ", "モバイルデータ", "APN", "マナーモード"};
     gboolean system_bar = bSetSystemSoftkeys(app.wnd, app.page == APN && !app.input->active ? "保存" : "", app.page == APN ? "取消" : "", "", "");
     if (app.page == APN) {
         ui_background(app.wnd, titles[app.page], system_bar ? "" : app.input->active ? "決定：確定／入力終了　右：取消" : "左：保存  決定：再編集\n右：取消");
@@ -598,8 +671,12 @@ int main(void)
     bRegisterEventHandler(&app.wnd->closereq, close_requested, NULL);
     guint timer = g_timeout_add_seconds(3, tick, NULL);
     g_unix_signal_add(SIGTERM, stop, NULL); g_unix_signal_add(SIGINT, stop, NULL);
+    app.feedback_loading = TRUE;
+    g_dbus_proxy_new_for_bus(G_BUS_TYPE_SESSION, G_DBUS_PROXY_FLAGS_NONE, NULL,
+        "org.sigxcpu.Feedback", "/org/sigxcpu/Feedback", "org.sigxcpu.Feedback",
+        NULL, feedback_ready, NULL);
     open_page(HOME); g_main_loop_run(app.loop);
-    g_source_remove(timer); bDestroyWindow(app.wnd);
+    g_source_remove(timer); g_clear_object(&app.feedback); bDestroyWindow(app.wnd);
     g_main_loop_unref(app.loop); g_ptr_array_unref(app.rows); g_ptr_array_unref(app.apps);
     g_free(app.shell); g_free(app.system_shell); g_free(app.wroomd); g_free(app.audio); g_free(app.status);
     return 0;

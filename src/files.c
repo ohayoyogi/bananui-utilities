@@ -6,9 +6,10 @@
 #include <glib-unix.h>
 #include <glib/gstdio.h>
 #include <string.h>
+#include <errno.h>
 
 typedef enum { ROOT_LIST, FILE_LIST, ACTION_MENU, EDIT_NAME, DELETE_CONFIRM, TEXT_VIEW, IMAGE_VIEW, DETAILS } Screen;
-typedef enum { NONE, OPEN, BACK, MENU, RENAME, COPY, CUT, PASTE, MKDIR, ASK_TRASH, ROOTS, CONFIRM, QUIT, INFO } Action;
+typedef enum { NONE, OPEN, BACK, MENU, RENAME, COPY, CUT, PASTE, MKDIR, ASK_TRASH, ROOTS, CONFIRM, QUIT, INFO, WALLPAPER } Action;
 typedef struct { char *label, *path; } Root;
 typedef struct {
   GApplication *application; bWindow *window; bCard *editor; bInputWidget *input;
@@ -102,6 +103,33 @@ static gboolean swf_file(const char *name)
 {
   g_autofree char *lower = g_ascii_strdown(name, -1);
   return g_str_has_suffix(lower, ".swf");
+}
+static gboolean wallpaper_entry(App *app)
+{
+  BuFileEntry *entry = selected(app);
+  return entry && entry->type == G_FILE_TYPE_REGULAR && swf_file(entry->name);
+}
+static void set_wallpaper(App *app, GError **error)
+{
+  BuFileEntry *entry = selected(app);
+  if (!wallpaper_entry(app)) return;
+  g_autofree char *path = bu_files_path(app->files, entry->name, error);
+  if (!path) return;
+  g_autofree char *dir = g_build_filename(g_get_user_config_dir(), "bananui", NULL);
+  g_autofree char *config = g_build_filename(dir, "home.ini", NULL);
+  g_autoptr(GKeyFile) file = g_key_file_new();
+  const char *source = g_file_test(config, G_FILE_TEST_EXISTS) ? config : "/etc/bananui/home.ini";
+  if (!g_key_file_load_from_file(file, source, G_KEY_FILE_KEEP_COMMENTS | G_KEY_FILE_KEEP_TRANSLATIONS, error)) {
+    if (!g_error_matches(*error, G_FILE_ERROR, G_FILE_ERROR_NOENT) || g_str_equal(source, config)) return;
+    g_clear_error(error);
+  }
+  g_key_file_set_string(file, "home", "wallpaper", path);
+  gsize length; g_autofree char *contents = g_key_file_to_data(file, &length, error);
+  if (!contents) return;
+  if (g_mkdir_with_parents(dir, 0700) < 0) {
+    g_set_error(error, G_FILE_ERROR, g_file_error_from_errno(errno), "設定フォルダを作成できません"); return;
+  }
+  if (g_file_set_contents(config, contents, length, error)) message(app, "待受に設定しました");
 }
 static gboolean close_picker(gpointer data)
 { App *app = data; app->handoff_close = 0; g_application_quit(app->application); return G_SOURCE_REMOVE; }
@@ -258,6 +286,11 @@ static gboolean run_action(gpointer data)
     else show(app, ROOT_LIST);
   } else if (action == MENU) { app->menu_index = 0; show(app, ACTION_MENU); }
   else if (action == INFO) details(app);
+  else if (action == WALLPAPER) {
+    set_wallpaper(app, &error);
+    if (error) { g_clear_error(&error); message(app, "待受を設定できませんでした"); }
+    show(app, FILE_LIST);
+  }
   else if (action == RENAME || action == MKDIR) {
     if (action == RENAME && !entry) { show(app, FILE_LIST); return G_SOURCE_REMOVE; }
     app->rename = action == RENAME;
@@ -317,10 +350,10 @@ static int keydown(void *event, void *data)
     else if (bu_ui_right(key) || key == XKB_KEY_BackSpace || key == XKB_KEY_Escape) queue(app, BACK);
   } else {
     guint *index = app->screen == ROOT_LIST ? &app->root_index : app->screen == ACTION_MENU ? &app->menu_index : &app->selected;
-    guint count = app->screen == ROOT_LIST ? app->roots->len : app->screen == ACTION_MENU ? G_N_ELEMENTS(menu_labels) : app->entries ? app->entries->len : 0;
+    guint count = app->screen == ROOT_LIST ? app->roots->len : app->screen == ACTION_MENU ? (G_N_ELEMENTS(menu_labels) + wallpaper_entry(app)) : app->entries ? app->entries->len : 0;
     if (key == XKB_KEY_Up && *index) (*index)--;
     else if (key == XKB_KEY_Down && *index + 1 < count) (*index)++;
-    else if (key == XKB_KEY_Return || (app->screen != FILE_LIST && bu_ui_left(key))) queue(app, app->screen == ACTION_MENU ? menu_actions[app->menu_index] : OPEN);
+    else if (key == XKB_KEY_Return || (app->screen != FILE_LIST && bu_ui_left(key))) queue(app, app->screen == ACTION_MENU ? (wallpaper_entry(app) && app->menu_index == 0 ? WALLPAPER : menu_actions[app->menu_index - wallpaper_entry(app)]) : OPEN);
     else if (bu_ui_left(key) && app->screen == FILE_LIST) queue(app, MENU);
     else if (bu_ui_right(key) || key == XKB_KEY_Escape || key == XKB_KEY_BackSpace) queue(app, BACK);
   }
@@ -351,12 +384,12 @@ static int render(void *event, void *data)
   guint visible = MAX(1, (window->height - (system_bar ? 98 : 130)) / 57);
   if (app->screen == ROOT_LIST || app->screen == FILE_LIST || app->screen == ACTION_MENU) {
     guint current = app->screen == ROOT_LIST ? app->root_index : app->screen == ACTION_MENU ? app->menu_index : app->selected;
-    guint count = app->screen == ROOT_LIST ? app->roots->len : app->screen == ACTION_MENU ? G_N_ELEMENTS(menu_labels) : app->entries ? app->entries->len : 0;
+    guint count = app->screen == ROOT_LIST ? app->roots->len : app->screen == ACTION_MENU ? (G_N_ELEMENTS(menu_labels) + wallpaper_entry(app)) : app->entries ? app->entries->len : 0;
     guint start = current / visible * visible;
     for (guint i = start; i < MIN(count, start + visible); i++) {
       const char *label, *detail; g_autofree char *owned = NULL;
       if (app->screen == ROOT_LIST) { Root *item = g_ptr_array_index(app->roots, i); label = item->label; detail = "決定キーで開く"; }
-      else if (app->screen == ACTION_MENU) { label = menu_labels[i]; detail = i == 2 || i == 3 ? "通常ファイルのみ" : ""; }
+      else if (app->screen == ACTION_MENU) { guint offset = wallpaper_entry(app); label = offset && i == 0 ? "待受に設定" : menu_labels[i - offset]; detail = i >= offset && (i - offset == 2 || i - offset == 3) ? "通常ファイルのみ" : ""; }
       else {
         BuFileEntry *item = g_ptr_array_index(app->entries, i); label = item->display_name;
         if (item->type == G_FILE_TYPE_DIRECTORY) owned = g_strdup("フォルダ");

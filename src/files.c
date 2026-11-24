@@ -98,6 +98,11 @@ static gboolean jar_file(const char *name)
   g_autofree char *lower = g_ascii_strdown(name, -1);
   return g_str_has_suffix(lower, ".jar") || g_str_has_suffix(lower, ".jad");
 }
+static gboolean swf_file(const char *name)
+{
+  g_autofree char *lower = g_ascii_strdown(name, -1);
+  return g_str_has_suffix(lower, ".swf");
+}
 static gboolean close_picker(gpointer data)
 { App *app = data; app->handoff_close = 0; g_application_quit(app->application); return G_SOURCE_REMOVE; }
 static gboolean handoff_timeout(gpointer data)
@@ -204,6 +209,11 @@ static void open_entry(App *app)
           g_subprocess_wait_async(app->handoff, app->handoff_cancel, handoff_finished, app);
         }
       }
+      show(app, FILE_LIST);
+    } else if (swf_file(entry->name)) {
+      /* Flash Lite content: the player runs on its own; the list stays open behind it. */
+      g_autoptr(GSubprocess) child = g_subprocess_new(G_SUBPROCESS_FLAGS_NONE, &error, "flashlite-run", path, NULL);
+      if (child) message(app, "Flash Liteで開きました");
       show(app, FILE_LIST);
     } else if (entry->content_type && g_str_has_prefix(entry->content_type, "image/")) {
       if (load_image(app, path, g_file_info_get_size(info), &error)) show(app, IMAGE_VIEW);

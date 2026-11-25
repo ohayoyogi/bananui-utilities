@@ -284,7 +284,7 @@ static void apn_edit(void)
     if (!app.input) {
         app.input = bCreateInputWidget("input", B_INPUT_MODE_URL, B_INPUT_FLAG_NONE);
         if (!app.input) { message("入力欄を作れません"); return; }
-        app.editor = bCreateCard("kyf31 settings apn");
+        app.editor = bCreateCard("bananui settings apn");
         bAddBox(app.editor->box, app.input->box);
         bTranslateCard(app.editor, 0, 60, 0); /* below the title bar */
     }

@@ -244,9 +244,12 @@ static void open_entry(App *app)
       g_autoptr(GSubprocess) child = g_subprocess_new(G_SUBPROCESS_FLAGS_NONE, &error, "flashlite-run", path, NULL);
       if (child) message(app, "Flash Liteで開きました");
       show(app, FILE_LIST);
-    } else if (video_name_matches(entry->name) || (entry->content_type && g_str_has_prefix(entry->content_type, "video/"))) {
-      g_autoptr(GSubprocess) child = g_subprocess_new(G_SUBPROCESS_FLAGS_NONE, &error, "bananui-video", path, NULL);
-      if (child) message(app, "動画で開きました");
+    } else if (video_name_matches(entry->name) ||
+               (entry->content_type && g_str_has_prefix(entry->content_type, "video/"))) {
+      g_autoptr(GSubprocess) child =
+          g_subprocess_new(G_SUBPROCESS_FLAGS_NONE, &error, "bananui-video", path, NULL);
+      if (child)
+        message(app, "動画で開きました");
       show(app, FILE_LIST);
     } else if (entry->content_type && g_str_has_prefix(entry->content_type, "image/")) {
       if (load_image(app, path, g_file_info_get_size(info), &error)) show(app, IMAGE_VIEW);

@@ -14,16 +14,19 @@ static void scan(void)
     g_assert_true(g_file_set_contents(old, "abc", -1, NULL));
     g_assert_true(g_file_set_contents(newer, "abcd", -1, NULL));
     g_assert_true(g_file_set_contents(other, "x", -1, NULL));
-    struct utimbuf times = { .actime = 10, .modtime = 10 };
+    struct utimbuf times = {.actime = 10, .modtime = 10};
     g_assert_cmpint(utime(old, &times), ==, 0);
-    const char *roots[] = { dir, dir, NULL };
+    const char *roots[] = {dir, dir, NULL};
     g_autoptr(GPtrArray) files = video_scan(roots);
     g_assert_cmpuint(files->len, ==, 2);
     VideoFile *first = g_ptr_array_index(files, 0);
     g_assert_cmpstr(first->path, ==, newer);
     g_assert_cmpuint(first->size, ==, 4);
     g_assert_false(video_name_matches("movie.mp4.txt"));
-    g_unlink(old); g_unlink(newer); g_unlink(other); g_rmdir(dir);
+    g_unlink(old);
+    g_unlink(newer);
+    g_unlink(other);
+    g_rmdir(dir);
 }
 static void math_checks(void)
 {

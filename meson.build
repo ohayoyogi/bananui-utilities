@@ -47,3 +47,7 @@ endif
 if not get_option('tv').disabled()
   subdir('apps/tv')
 endif
+
+video_core_test = executable('test-video-core', ['apps/video/tests/test-core.c', 'apps/video/src/video-core.c'],
+  include_directories: include_directories('apps/video/src'), dependencies: [glib, math])
+test('video-core', video_core_test)

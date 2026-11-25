@@ -20,14 +20,14 @@
 #include <errno.h>
 #include <string.h>
 
-enum Page { HOME, DISPLAY, BRIGHTNESS, DIM, BLANK, VOLUME, KEYS, ACTIONS, BATTERY, WIFI, INFO, SLEEP_LID, SLEEP_IDLE, SCALE, CELLULAR, APN, MANNER };
+enum Page { HOME, DISPLAY, BRIGHTNESS, DIM, BLANK, VOLUME, KEYS, ACTIONS, BATTERY, WIFI, INFO, SLEEP_LID, SLEEP_IDLE, SCALE, CELLULAR, APN, MANNER, FLASH, FLASH_APP, FLASH_STANDBY };
 static struct {
     bWindow *wnd;
     GMainLoop *loop;
     GPtrArray *rows, *apps;
     enum Page page;
     int selected, parent_selected, key;
-    char *shell, *system_shell, *wroomd, *audio, *status;
+    char *shell, *system_shell, *wroomd, *audio, *status, *home;
     GDBusProxy *feedback;
     gboolean feedback_loading, feedback_setting;
     bCard *editor;          /* the APN page: one single-line input */
@@ -41,6 +41,14 @@ static const int idle_times[] = {60, 300, 600, 1800, 0};
  * it. Keep the established choices; 2 gives a 240-wide layout on the phone. */
 static const char *const scales[] = {"1.75", "2", "2.25", "2.5"};
 static const char *const scale_labels[] = {"小さめ（1.75 倍）", "標準（2 倍）", "大きめ（2.25 倍）", "特大（2.5 倍）"};
+/* Flash Lite quality. Apps: [flash] quality= in shell.ini, read by flashlite-player when
+ * it starts; "auto" lets the content choose (it starts at high). Standby: flash-quality=
+ * in home.ini, which the shell watches (it restarts the standby player). On the CPU,
+ * low draws without anti-aliasing and is about twice as fast; medium costs as much as high. */
+static const char *const app_qualities[] = {"auto", "low", "medium", "high"};
+static const char *const app_quality_labels[] = {"作品に任せる", "低（速い）", "中", "高（なめらか）"};
+static const char *const standby_qualities[] = {"low", "medium", "high"};
+static const char *const standby_quality_labels[] = {"低（速い）", "中", "高（なめらか）"};
 static const char *const key_names[] = {"f1", "f2", "f3", "side"};
 static const char *const key_labels[] = {"F1", "F2", "F3", "側面キー"};
 
@@ -310,6 +318,23 @@ static void time_row(const char *label, enum Page page)
     g_autofree char *value = time_label(current_time(page));
     row("%s\n%s", label, value);
 }
+static char *app_quality(void)
+{
+    char *v = string(app.shell, "flash", "quality");
+    if (!*v) { g_free(v); v = g_strdup("auto"); }
+    return v;
+}
+static char *standby_quality(void)
+{
+    char *v = string(app.home, "home", "flash-quality");
+    if (!*v) { g_free(v); v = g_strdup("low"); }
+    return v;
+}
+static const char *quality_label(const char *value, const char *const *values, const char *const *labels, guint n)
+{
+    for (guint i = 0; i < n; i++) if (g_str_equal(value, values[i])) return labels[i];
+    return value;
+}
 static void wifi_rows(void)
 {
     g_autofree char *state = read_value("/sys/class/net/wlan0", "operstate");
@@ -335,7 +360,7 @@ static void refresh(void)
     g_ptr_array_set_size(app.rows, 0);
     switch (app.page) {
     case HOME:
-        row("画面とスリープ"); row("音量"); row("マナーモード"); row("キー割り当て"); row("電池"); row("無線ＬＡＮ"); row("モバイルデータ"); row("端末情報"); break;
+        row("画面とスリープ"); row("音量"); row("マナーモード"); row("キー割り当て"); row("電池"); row("無線ＬＡＮ"); row("モバイルデータ"); row("Flash"); row("端末情報"); break;
     case DISPLAY:
         row("明るさ");
         { g_autofree char *v = current_scale(); const char *label = scale_label(v);
@@ -364,6 +389,21 @@ static void refresh(void)
         int current = value && g_variant_is_of_type(value, G_VARIANT_TYPE_STRING) ? manner_index(g_variant_get_string(value, NULL)) : -1;
         for (int i = 0; i < MANNER_COUNT; i++)
             row("%s%s\n%s", manner_label(i), i == current ? "　✓" : "", manner_description(i));
+        break;
+    }
+    case FLASH: {
+        g_autofree char *a = app_quality(); g_autofree char *w = standby_quality();
+        row("アプリの画質\n%s", quality_label(a, app_qualities, app_quality_labels, G_N_ELEMENTS(app_qualities)));
+        row("待受の画質\n%s", quality_label(w, standby_qualities, standby_quality_labels, G_N_ELEMENTS(standby_qualities)));
+        break;
+    }
+    case FLASH_APP: case FLASH_STANDBY: {
+        gboolean is_app = app.page == FLASH_APP;
+        g_autofree char *v = is_app ? app_quality() : standby_quality();
+        const char *const *values = is_app ? app_qualities : standby_qualities;
+        const char *const *labels = is_app ? app_quality_labels : standby_quality_labels;
+        guint n = is_app ? G_N_ELEMENTS(app_qualities) : G_N_ELEMENTS(standby_qualities);
+        for (guint i = 0; i < n; i++) row("%s%s", labels[i], g_str_equal(v, values[i]) ? "　✓" : "");
         break;
     }
     case BRIGHTNESS: brightness_rows(); break;
@@ -525,19 +565,27 @@ static int keydown(void *param, void *data)
         else if (app.page == ACTIONS) { open_page(KEYS); app.selected = app.key; }
         else if (app.page == BRIGHTNESS || app.page == SCALE || app.page == DIM || app.page == BLANK) { int n = app.page == SCALE ? 1 : app.page == DIM ? 2 : app.page == BLANK ? 3 : 0; open_page(DISPLAY); app.selected = n; }
         else if (app.page == SLEEP_LID || app.page == SLEEP_IDLE) { int n = app.page == SLEEP_IDLE ? 4 : 5; open_page(DISPLAY); app.selected = n; }
+        else if (app.page == FLASH_APP || app.page == FLASH_STANDBY) { int n = app.page == FLASH_STANDBY; open_page(FLASH); app.selected = n; }
         else { int n = app.parent_selected; open_page(HOME); app.selected = n; }
     } else if (sym == XKB_KEY_Up) app.selected = MAX(0, app.selected - 1);
     else if (sym == XKB_KEY_Down) app.selected = MIN((int)app.rows->len - 1, app.selected + 1);
     else if (sym == XKB_KEY_Return || sym == XKB_KEY_Left || sym == XKB_KEY_Right) {
         int n = app.selected;
         if (app.page == HOME && sym == XKB_KEY_Return) {
-            static const enum Page pages[] = {DISPLAY, VOLUME, MANNER, KEYS, BATTERY, WIFI, CELLULAR, INFO};
+            static const enum Page pages[] = {DISPLAY, VOLUME, MANNER, KEYS, BATTERY, WIFI, CELLULAR, FLASH, INFO};
             app.parent_selected = n; open_page(pages[n]);
         } else if (app.page == DISPLAY && sym == XKB_KEY_Return) {
             static const enum Page pages[] = {BRIGHTNESS, SCALE, DIM, BLANK, SLEEP_IDLE, SLEEP_LID};
             open_page(pages[n]);
         }
         else if (app.page == MANNER && sym == XKB_KEY_Return) feedback_set(n);
+        else if (app.page == FLASH && sym == XKB_KEY_Return) open_page(n == 0 ? FLASH_APP : FLASH_STANDBY);
+        else if (app.page == FLASH_APP && sym == XKB_KEY_Return) {
+            if (save(app.shell, "flash", "quality", app_qualities[n])) { open_page(FLASH); message("次に開く作品から反映します"); }
+        }
+        else if (app.page == FLASH_STANDBY && sym == XKB_KEY_Return) {
+            if (save(app.home, "home", "flash-quality", standby_qualities[n])) { open_page(FLASH); app.selected = 1; message("待受に反映しました"); }
+        }
         else if (app.page == SCALE && sym == XKB_KEY_Return) {
             g_autofree char *v = current_scale();
             if (g_ascii_strtod(v, NULL) == g_ascii_strtod(scales[n], NULL)) message("いまの大きさです");
@@ -596,7 +644,7 @@ static int keydown(void *param, void *data)
 }
 static int render(void *param, void *data)
 {
-    static const char *const titles[] = {"設定", "画面とスリープ", "明るさ", "暗くするまで", "消灯するまで", "音量", "キー割り当て", "割り当てる動作", "電池", "無線ＬＡＮ", "端末情報", "閉じたらスリープ", "消灯後にスリープ", "表示サイズ", "モバイルデータ", "APN", "マナーモード"};
+    static const char *const titles[] = {"設定", "画面とスリープ", "明るさ", "暗くするまで", "消灯するまで", "音量", "キー割り当て", "割り当てる動作", "電池", "無線ＬＡＮ", "端末情報", "閉じたらスリープ", "消灯後にスリープ", "表示サイズ", "モバイルデータ", "APN", "マナーモード", "Flash", "アプリの画質", "待受の画質"};
     gboolean system_bar = bSetSystemSoftkeys(app.wnd, app.page == APN && !app.input->active ? "保存" : "", app.page == APN ? "取消" : "", "", "");
     if (app.page == APN) {
         ui_background(app.wnd, titles[app.page], system_bar ? "" : app.input->active ? "決定：確定／入力終了　右：取消" : "左：保存  決定：再編集\n右：取消");
@@ -616,6 +664,8 @@ static int render(void *param, void *data)
         note = g_strdup_printf("現在：%s\n%s", value,
             app.page == SLEEP_IDLE ? "消灯してからの時間" :
             app.page == SLEEP_LID ? "閉じてからの時間" : "無操作になってからの時間");
+    } else if (app.page == FLASH_APP || app.page == FLASH_STANDBY) {
+        note = g_strdup("低：ふちが粗いが約2倍速い\n中と高：なめらか、速さは同じ");
     } else if (app.page == SCALE) {
         g_autofree char *value = current_scale();
         note = g_strdup_printf("設定値：%s 倍\n決定すると画面を再起動します", value);
@@ -664,6 +714,10 @@ int main(void)
     if (app.shell != user) g_free(user);
     app.wroomd = g_strdup(env_path("BANANUI_WROOMD_CONFIG", "/etc/default/wroomd"));
     app.audio = g_strdup(env_path("BANANUI_AUDIO_CONFIG", "/etc/bananui/audio.ini"));
+    /* The standby uses the user's home.ini when there is one, as the shell does. */
+    char *home = g_build_filename(g_get_user_config_dir(), "bananui", "home.ini", NULL);
+    if (g_file_test(home, G_FILE_TEST_EXISTS)) app.home = home;
+    else { g_free(home); app.home = g_strdup(env_path("BANANUI_HOME_CONFIG", "/etc/bananui/home.ini")); }
     app.wnd = bCreateWindow("設定", "kyf31-settings");
     if (!app.wnd) return 1;
     bRegisterEventHandler(&app.wnd->keydown, keydown, NULL);
@@ -678,6 +732,6 @@ int main(void)
     open_page(HOME); g_main_loop_run(app.loop);
     g_source_remove(timer); g_clear_object(&app.feedback); bDestroyWindow(app.wnd);
     g_main_loop_unref(app.loop); g_ptr_array_unref(app.rows); g_ptr_array_unref(app.apps);
-    g_free(app.shell); g_free(app.system_shell); g_free(app.wroomd); g_free(app.audio); g_free(app.status);
+    g_free(app.shell); g_free(app.system_shell); g_free(app.wroomd); g_free(app.audio); g_free(app.status); g_free(app.home);
     return 0;
 }

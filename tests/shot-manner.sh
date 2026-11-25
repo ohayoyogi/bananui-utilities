@@ -10,6 +10,6 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 sleep 1
-_build-manner/kyf31-settings &
+_build-manner/bananui-settings &
 app=$!
 wait "$app"

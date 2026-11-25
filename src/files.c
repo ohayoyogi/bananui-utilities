@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "file-store.h"
+#include "video-core.h"
 #include "ui.h"
 #include <bananui/systemsoftkeys.h>
 #include <gdk-pixbuf/gdk-pixbuf.h>
@@ -242,6 +243,10 @@ static void open_entry(App *app)
       /* Flash Lite content: the player runs on its own; the list stays open behind it. */
       g_autoptr(GSubprocess) child = g_subprocess_new(G_SUBPROCESS_FLAGS_NONE, &error, "flashlite-run", path, NULL);
       if (child) message(app, "Flash Liteで開きました");
+      show(app, FILE_LIST);
+    } else if (video_name_matches(entry->name) || (entry->content_type && g_str_has_prefix(entry->content_type, "video/"))) {
+      g_autoptr(GSubprocess) child = g_subprocess_new(G_SUBPROCESS_FLAGS_NONE, &error, "bananui-video", path, NULL);
+      if (child) message(app, "動画で開きました");
       show(app, FILE_LIST);
     } else if (entry->content_type && g_str_has_prefix(entry->content_type, "image/")) {
       if (load_image(app, path, g_file_info_get_size(info), &error)) show(app, IMAGE_VIEW);

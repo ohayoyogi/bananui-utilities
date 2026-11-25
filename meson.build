@@ -15,7 +15,8 @@ ui = static_library('utility-ui', 'src/ui.c', dependencies: [bananui, pango])
 ui_dep = declare_dependency(link_with: ui, include_directories: include_directories('src'), dependencies: [bananui, pango])
 executable('bananui-notes', 'src/notes.c', dependencies: [core_dep, ui_dep], install: true)
 executable('bananui-calculator', 'src/calculator-app.c', dependencies: [core_dep, ui_dep], install: true)
-executable('bananui-files', 'src/files.c', dependencies: [core_dep, ui_dep, pixbuf], install: true)
+executable('bananui-files', ['src/files.c', 'apps/video/src/video-core.c'],
+  include_directories: include_directories('apps/video/src'), dependencies: [core_dep, ui_dep, pixbuf], install: true)
 executable('bananui-j2me', 'src/j2me-app.c', dependencies: [j2me_dep, ui_dep], install: true)
 install_data('data/org.bananui.Notes.desktop', 'data/org.bananui.Calculator.desktop', 'data/org.bananui.Files.desktop',
   'data/org.bananui.J2ME.desktop', install_dir: get_option('datadir') / 'applications')
@@ -51,3 +52,6 @@ endif
 video_core_test = executable('test-video-core', ['apps/video/tests/test-core.c', 'apps/video/src/video-core.c'],
   include_directories: include_directories('apps/video/src'), dependencies: [glib, math])
 test('video-core', video_core_test)
+if not get_option('video').disabled()
+  subdir('apps/video')
+endif

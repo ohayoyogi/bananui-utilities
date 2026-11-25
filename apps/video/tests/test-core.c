@@ -35,6 +35,7 @@ static void math_checks(void)
     g_assert_cmpfloat_with_epsilon(h, 180, .01);
     video_fit(240, 427, 4.0 / 3.0, TRUE, &w, &h);
     g_assert_cmpfloat_with_epsilon(h, 320, .01);
+    g_assert_cmpfloat_with_epsilon(video_audio_clock(10, 4800, 48000, 2400, 48000), 10.05, .0001);
     g_assert_true(video_frame_late(1, 1.2));
     g_assert_false(video_frame_late(1, 1.05));
 }

@@ -4,3 +4,5 @@ option('gps', type: 'feature', value: 'auto', description: 'Build gps applicatio
 option('camera', type: 'feature', value: 'auto', description: 'Build camera application')
 option('tv', type: 'feature', value: 'disabled', description: 'Build tv application')
 option('settings', type: 'feature', value: 'auto', description: 'Build settings application')
+
+option('video', type: 'feature', value: 'auto', description: 'Build video application')

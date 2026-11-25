@@ -41,6 +41,7 @@ static void scan_dir(GPtrArray *files, GHashTable *seen, const char *path)
             file->path = g_strdup(child);
             file->size = st.st_size;
             file->modified = st.st_mtime;
+            file->duration = -1;
             g_ptr_array_add(files, file);
         }
     }
@@ -76,6 +77,12 @@ void video_fit(double width, double height, double aspect, gboolean rotate, doub
     if (rotate) aspect = 1 / aspect;
     *out_width = MIN(width, height * aspect);
     *out_height = *out_width / aspect;
+}
+
+double video_audio_clock(double pts, int samples, int sample_rate, long delay, int output_rate)
+{
+    if (sample_rate <= 0 || output_rate <= 0) return pts;
+    return pts + (double)samples / sample_rate - (double)MAX(delay, 0) / output_rate;
 }
 
 gboolean video_frame_late(double pts, double clock)

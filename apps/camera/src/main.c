@@ -226,7 +226,7 @@ int main(void)
     app.loop = g_main_loop_new(NULL, FALSE);
     atexit(shutdown_preview);
     g_log_set_handler("bananui-display", G_LOG_LEVEL_ERROR | G_LOG_FLAG_FATAL | G_LOG_FLAG_RECURSION, display_error, NULL);
-    app.wnd = bCreateFullscreenWindow("カメラ", "kyf31-camera");
+    app.wnd = bCreateFullscreenWindow("カメラ", "org.bananui.Camera");
     if (!app.wnd) return 1;
     bRegisterEventHandler(&app.wnd->keydown, keydown, NULL);
     bRegisterEventHandler(&app.wnd->redraw, render, NULL);

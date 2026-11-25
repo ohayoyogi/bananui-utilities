@@ -1,6 +1,8 @@
+> ビルドとインストールのコマンドは utilities リポジトリのルートで実行してください。TV は `-Dtv=enabled` を指定します。
+
 # メッセージ
 
-KYF31・bananui向けの日本語SMSアプリ `kyf31-messages` と、常駐保存サービス `kyf31-smsd` です。GPL-3.0-or-later。
+KYF31・bananui向けの日本語SMSアプリ `bananui-messages` と、常駐保存サービス `bananui-smsd` です。MIT。
 
 ## ビルドと導入
 
@@ -22,7 +24,7 @@ wroomdには `sms-send` ブランチの送信機能が必要です。シェル�
 ```sh
 umask 077
 mkdir -p /var/lib/bananui
-LANG=C.UTF-8 BANANUI_SMS_DIR=/var/lib/bananui /usr/local/bin/kyf31-smsd &
+LANG=C.UTF-8 BANANUI_SMS_DIR=/var/lib/bananui /usr/local/bin/bananui-smsd &
 ```
 
 デーモンはシステムバスを使います。非標準のバスを使う構成では、wroomdと同じ `DBUS_SYSTEM_BUS_ADDRESS` を渡してください。
@@ -32,7 +34,7 @@ LANG=C.UTF-8 BANANUI_SMS_DIR=/var/lib/bananui /usr/local/bin/kyf31-smsd &
 アプリは既存のWaylandセッションで起動します。
 
 ```sh
-XDG_RUNTIME_DIR=/run/bananui BANANUI_SMS_DIR=/var/lib/bananui /usr/local/bin/kyf31-messages
+XDG_RUNTIME_DIR=/run/bananui BANANUI_SMS_DIR=/var/lib/bananui /usr/local/bin/bananui-messages
 ```
 
 `WAYLAND_DISPLAY` などはシェルと同じ環境を継承します。

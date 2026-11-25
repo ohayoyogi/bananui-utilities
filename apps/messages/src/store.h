@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MIT */
 #pragma once
 #include <gio/gio.h>
 typedef struct { char *id, *slot, *number, *text, *time, *direction, *status, *detail; gint64 created; gboolean unread; } Sms;

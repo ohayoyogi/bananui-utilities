@@ -69,7 +69,7 @@ Player *player_new(void (*changed)(gpointer data), gpointer data)
 {
     Player *p = g_new0(Player, 1);
     /* A weak signal makes the decoders warn about every damaged packet. */
-    av_log_set_level(g_getenv("KYF31_TV_DEBUG") ? AV_LOG_WARNING : AV_LOG_FATAL);
+    av_log_set_level((g_getenv("BANANUI_TV_DEBUG") || g_getenv("KYF31_TV_DEBUG")) ? AV_LOG_WARNING : AV_LOG_FATAL);
     p->changed = changed;
     p->data = data;
     p->out_fd = -1;
@@ -98,7 +98,7 @@ typedef struct {
     int16_t *pcm_buf;
     int pcm_cap;
     struct SwsContext *sws;
-    /* KYF31_TV_DEBUG statistics. */
+    /* Debug statistics. */
     gboolean debug;
     unsigned video, audio, xruns, packets;
     gint64 stats_at;
@@ -213,7 +213,7 @@ static AVCodecContext *open_decoder(AVStream *st)
 static gpointer decode_thread(gpointer data)
 {
     Player *p = data;
-    Decoder d = { .p = p, .debug = g_getenv("KYF31_TV_DEBUG") != NULL, .stats_at = g_get_monotonic_time() };
+    Decoder d = { .p = p, .debug = (g_getenv("BANANUI_TV_DEBUG") != NULL || g_getenv("KYF31_TV_DEBUG") != NULL), .stats_at = g_get_monotonic_time() };
     AVFormatContext *fmt = avformat_alloc_context();
     uint8_t *iobuf = av_malloc(IO_BUFFER);
     AVIOContext *io = avio_alloc_context(iobuf, IO_BUFFER, 0, p, io_read, NULL, NULL);
@@ -329,7 +329,8 @@ static void receiver_exited(GPid pid, gint status, gpointer data)
 gboolean player_start(Player *p, int channel, GError **error)
 {
     player_stop(p);
-    const char *isdbt = g_getenv("KYF31_ISDBT");
+    const char *isdbt = g_getenv("BANANUI_TV_TUNER");
+    if (!isdbt || !*isdbt) isdbt = g_getenv("KYF31_ISDBT");
     g_autofree char *number = g_strdup_printf("%d", channel);
     char *argv[] = { (char *)(isdbt && *isdbt ? isdbt : "kyf31-isdbt"), "-c", number, NULL };
     int err_fd = -1;

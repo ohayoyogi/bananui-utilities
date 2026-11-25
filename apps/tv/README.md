@@ -1,4 +1,6 @@
-# kyf31-tv
+> ビルドとインストールのコマンドは utilities リポジトリのルートで実行してください。TV は `-Dtv=enabled` を指定します。
+
+# bananui-tv
 
 KYF31 のワンセグ (ISDB-T) を見る bananui アプリ。受信は `kyf31-isdbt`
 （FC8180 チューナーを spidev で動かし TS を標準出力に出す）に任せ、
@@ -19,18 +21,18 @@ TS を libavformat/libavcodec で H.264 映像と AAC 音声にデコードす�
 
 初回起動時はチャンネル一覧がないので `kyf31-isdbt -S -n` で 13〜62ch を
 スキャンし、受信できた局と局名（SDT のサービス名）を
-`$XDG_DATA_HOME/kyf31-tv/channels` に保存する。最後に見た局は同じ場所の
+`$XDG_DATA_HOME/bananui-tv/channels`（新しいディレクトリがなく旧 `kyf31-tv` がある場合は旧ディレクトリ） に保存する。最後に見た局は同じ場所の
 `last` に残る。
 
-再生中は `$XDG_RUNTIME_DIR/keep-awake/kyf31-tv` に自分の pid を書き、
+再生中は `$XDG_RUNTIME_DIR/keep-awake/bananui-tv` に自分の pid を書き、
 bananui-shell に画面の減光と消灯を止めてもらう。
 
 ## 環境変数
 
-- `KYF31_ISDBT`: 受信プログラム（既定は PATH の `kyf31-isdbt`）
+- `BANANUI_TV_TUNER`（旧名 `KYF31_ISDBT` も使用可）: 受信プログラム（既定は PATH の `kyf31-isdbt`）
 - `BANANUI_AUDIO_CONFIG`: 音量設定（既定 `/etc/bananui/audio.ini`）
 - `BANANUI_AUDIO_REQUEST`: 音声ブリッジの FIFO（既定 `/run/bananui/audio-request`）
-- `KYF31_TV_DEBUG`: 5 秒ごとにデコード数・ALSA の xrun・待ち行列を標準エラーへ出し、
+- `BANANUI_TV_DEBUG`（旧名 `KYF31_TV_DEBUG` も使用可）: 5 秒ごとにデコード数・ALSA の xrun・待ち行列を標準エラーへ出し、
   ffmpeg の警告も表示する
 
 ## ビルド
@@ -46,4 +48,4 @@ libswscale, libswresample, alsa。
 
 ## ライセンス
 
-GPL-3.0-or-later（`COPYING.md`）。
+MIT（`COPYING.md`）。

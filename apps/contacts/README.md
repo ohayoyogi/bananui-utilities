@@ -1,6 +1,8 @@
+> ビルドとインストールのコマンドは utilities リポジトリのルートで実行してください。TV は `-Dtv=enabled` を指定します。
+
 # 電話帳・通話履歴
 
-KYF31 / bananui 用の日本語・キー操作アプリ `kyf31-contacts` と、アプリを閉じても通話を記録する `kyf31-calllogd` です。GPL-3.0-or-later。
+bananui 用の日本語・キー操作アプリ `bananui-contacts` と、アプリを閉じても通話を記録する `bananui-calllogd` です。MIT。
 
 ## ビルドと導入
 
@@ -13,19 +15,19 @@ meson test -C build --print-errorlogs
 meson install -C build
 ```
 
-アプリ、デーモン、`share/applications/kyf31-contacts.desktop` が導入されます。シェル側の変更は不要です。
+アプリ、デーモン、`share/applications/bananui-contacts.desktop` が導入されます。シェル側の変更は不要です。
 
 端末の rootfs 内の起動スクリプトで、システム D-Bus が利用できる状態になってから一度だけ次を実行します。wroomd の起動前でも後でも監視できます。
 
 ```sh
 umask 077
 mkdir -p /var/lib/bananui
-BANANUI_CONTACTS_DIR=/var/lib/bananui /usr/local/bin/kyf31-calllogd &
+BANANUI_CONTACTS_DIR=/var/lib/bananui /usr/local/bin/bananui-calllogd &
 ```
 
 デーモンはシステムバスを使います。標準のシステムバスが利用可能なら追加の環境変数は不要で、`XDG_RUNTIME_DIR` やセッションバスも不要です。標準以外のバスを使う構成では既存の wroomd と同じ `DBUS_SYSTEM_BUS_ADDRESS` を渡してください。`--session-bus` は私有バスでの試験専用です。起動スクリプトまたは既存の監視機構で異常終了時の再起動を用意してください。
 
-アプリは既存の Wayland セッションで `XDG_RUNTIME_DIR=/run/bananui kyf31-contacts` と起動します。必要な `WAYLAND_DISPLAY` などはシェルと同じ値を継承します。
+アプリは既存の Wayland セッションで `XDG_RUNTIME_DIR=/run/bananui bananui-contacts` と起動します。必要な `WAYLAND_DISPLAY` などはシェルと同じ値を継承します。
 
 ## 操作
 
@@ -61,7 +63,7 @@ BANANUI_CONTACTS_DIR=/var/lib/bananui /usr/local/bin/kyf31-calllogd &
 
 ```sh
 BANANUI_CONTACTS_DIR="$PWD/build/demo-state" build/contacts-demo-data
-BANANUI_CONTACTS_DIR="$PWD/build/demo-state" build/kyf31-contacts
+BANANUI_CONTACTS_DIR="$PWD/build/demo-state" build/bananui-contacts
 ```
 
 実機での発信画面・着信・かな入力・スリープ復帰の最終確認は別途必要です。架空データの番号へ実際に発信しないでください。

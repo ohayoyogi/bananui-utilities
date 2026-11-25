@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=カメラ
+Icon=camera-photo
+Exec=bananui-camera
+Terminal=false

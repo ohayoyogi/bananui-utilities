@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=テレビ
+Icon=video-display
+Exec=bananui-tv
+Terminal=false

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MIT */
 #include "../src/location.h"
 #include <gio/gio.h>
 #include <glib-unix.h>

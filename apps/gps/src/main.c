@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MIT */
 #include "location.h"
 #include "ui.h"
 #include <bananui/systemsoftkeys.h>
@@ -116,12 +116,12 @@ static void release_awake(void) {if(app.keep_awake)g_unlink(app.keep_awake);}
 int main(int argc,char **argv)
 {
     setlocale(LC_ALL,"");gboolean session=argc==2 && g_str_equal(argv[1],"--session-bus");
-    if(argc>1 && !session){g_printerr("使い方：kyf31-gps [--session-bus]\n");return 1;}
+    if(argc>1 && !session){g_printerr("使い方：bananui-gps [--session-bus]\n");return 1;}
     app.loop=g_main_loop_new(NULL,FALSE);app.rows=g_ptr_array_new_with_free_func(g_free);
-    app.wnd=bCreateWindow("現在地","kyf31-gps");if(!app.wnd)return 1;
+    app.wnd=bCreateWindow("現在地","org.bananui.Location");if(!app.wnd)return 1;
     bRegisterEventHandler(&app.wnd->keydown,keydown,NULL);bRegisterEventHandler(&app.wnd->redraw,render,NULL);bRegisterEventHandler(&app.wnd->closereq,close_requested,NULL);
     g_autofree char *dir=g_build_filename(g_get_user_runtime_dir(),"keep-awake",NULL);
-    g_autofree char *name=g_strdup_printf("kyf31-gps-%d",(int)getpid()),*pid=g_strdup_printf("%d\n",(int)getpid());
+    g_autofree char *name=g_strdup_printf("bananui-gps-%d",(int)getpid()),*pid=g_strdup_printf("%d\n",(int)getpid());
     app.keep_awake=g_build_filename(dir,name,NULL);
     if(g_mkdir_with_parents(dir,0755)<0 || !g_file_set_contents(app.keep_awake,pid,-1,NULL))notice("画面の点灯維持を設定できません");
     atexit(release_awake);

@@ -2,5 +2,5 @@
 Type=Application
 Name=メッセージ
 Icon=mail-message-new
-Exec=kyf31-messages
+Exec=bananui-messages
 Terminal=false

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MIT */
 #include "ui.h"
 #include <bananui/systemsoftkeys.h>
 #include "store.h"
@@ -455,23 +455,25 @@ static void file_changed(GFileMonitor *m, GFile *file, GFile *other, GFileMonito
     g_autofree char *dest = other ? g_file_get_basename(other) : NULL;
     if (g_strcmp0(name, "call-history.ini") == 0 || g_strcmp0(dest, "call-history.ini") == 0) { load_history(); refresh(); }
 }
-int main(void)
+int main(int argc, char **argv)
 {
     setlocale(LC_ALL, "");
+    gboolean session = argc == 2 && g_str_equal(argv[1], "--session-bus");
+    if (argc > 1 && !session) { g_printerr("使い方：bananui-contacts [--session-bus]\n"); return 1; }
     GError *e = NULL; int lock = store_lock("contacts-app.lock", TRUE, &e);
     if (lock < 0) { g_printerr("電話帳を開始できません。二重起動と保存領域を確認してください\n"); g_clear_error(&e); return 1; }
     app.contacts = g_ptr_array_new_with_free_func((GDestroyNotify)contact_free);
     app.history = g_ptr_array_new_with_free_func((GDestroyNotify)record_free);
     app.rows = g_ptr_array_new_with_free_func(g_free); app.visible = g_ptr_array_new(); app.slots = g_ptr_array_new_with_free_func(g_object_unref);
     app.query = g_strdup(""); app.loop = g_main_loop_new(NULL, FALSE);
-    app.wnd = bCreateWindow("電話帳", "kyf31-contacts"); if (!app.wnd) return 1;
+    app.wnd = bCreateWindow("電話帳", "org.bananui.Contacts"); if (!app.wnd) return 1;
     bRegisterEventHandler(&app.wnd->keydown, keydown, NULL); bRegisterEventHandler(&app.wnd->redraw, render, NULL);
     bRegisterEventHandler(&app.wnd->closereq, close_requested, NULL);
     load_contacts(); load_history(); navigate(CONTACTS);
     g_autoptr(GFile) dir = g_file_new_for_path(store_dir());
     app.monitor = g_file_monitor_directory(dir, G_FILE_MONITOR_WATCH_MOVES, NULL, NULL);
     if (app.monitor) g_signal_connect(app.monitor, "changed", G_CALLBACK(file_changed), NULL);
-    g_dbus_object_manager_client_new_for_bus(G_BUS_TYPE_SYSTEM, G_DBUS_OBJECT_MANAGER_CLIENT_FLAGS_DO_NOT_AUTO_START,
+    g_dbus_object_manager_client_new_for_bus(session ? G_BUS_TYPE_SESSION : G_BUS_TYPE_SYSTEM, G_DBUS_OBJECT_MANAGER_CLIENT_FLAGS_DO_NOT_AUTO_START,
         SERVICE, ROOT, NULL, NULL, NULL, NULL, manager_ready, NULL);
     g_unix_signal_add(SIGTERM, stop, NULL); g_unix_signal_add(SIGINT, stop, NULL);
     g_main_loop_run(app.loop);

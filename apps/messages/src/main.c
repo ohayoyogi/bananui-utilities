@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MIT */
 #include "store.h"
 #include "ui.h"
 #include <bananui/systemsoftkeys.h>
@@ -267,11 +267,11 @@ int main(int argc,char **argv)
 {
     setlocale(LC_ALL, "");
     gboolean session=argc==2 && g_str_equal(argv[1],"--session-bus");
-    if(argc>1 && !session){g_printerr("使い方：kyf31-messages [--session-bus]\n");return 1;}
+    if(argc>1 && !session){g_printerr("使い方：bananui-messages [--session-bus]\n");return 1;}
     signal(SIGPIPE,SIG_IGN);GError *error=NULL;int lock=sms_lock("messages-app.lock",TRUE,&error);
     if(lock<0){g_printerr("起動できません：%s\n",error->message);g_clear_error(&error);return 1;}
     app.loop=g_main_loop_new(NULL,FALSE);app.all=g_ptr_array_new_with_free_func((GDestroyNotify)sms_free);app.visible=g_ptr_array_new();app.rows=g_ptr_array_new_with_free_func(g_free);app.slots=g_ptr_array_new_with_free_func(g_free);
-    app.number=g_strdup("");app.text=g_strdup("");app.wnd=bCreateWindow("メッセージ","kyf31-messages");if(!app.wnd){close(lock);return 1;}
+    app.number=g_strdup("");app.text=g_strdup("");app.wnd=bCreateWindow("メッセージ","org.bananui.Messages");if(!app.wnd){close(lock);return 1;}
     bRegisterEventHandler(&app.wnd->keydown,keydown,NULL);bRegisterEventHandler(&app.wnd->redraw,render,NULL);bRegisterEventHandler(&app.wnd->closereq,close_requested,NULL);
     app.bus=g_bus_get_sync(session?G_BUS_TYPE_SESSION:G_BUS_TYPE_SYSTEM,NULL,&error);
     guint watch=0,daemon_watch=0,objects=0,properties=0;

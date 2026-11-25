@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MIT */
 #include "store.h"
 #include <glib-unix.h>
 #include <signal.h>
@@ -44,7 +44,7 @@ int main(int argc,char **argv)
 {
     setlocale(LC_ALL, "");
     gboolean session=argc==2 && g_str_equal(argv[1],"--session-bus");
-    if(argc>1 && !session) { g_printerr("使い方：kyf31-smsd [--session-bus]\n"); return 1; }
+    if(argc>1 && !session) { g_printerr("使い方：bananui-smsd [--session-bus]\n"); return 1; }
     GError *error=NULL; int lock=sms_lock("smsd.lock",TRUE,&error);
     if(lock<0) { g_printerr("保存サービスを起動できません：%s\n",error->message);g_clear_error(&error);return 1; }
     if(!sms_pending_unknown(&error)) { g_printerr("保存データを読み取れません：%s\n",error->message);g_clear_error(&error);close(lock);return 1; }

@@ -245,7 +245,7 @@ static void scan_exited(GPid pid, gint status, gpointer data)
 
 static void scan_start(void)
 {
-    const char *isdbt = env_path("KYF31_ISDBT", "kyf31-isdbt");
+    const char *isdbt = env_path("BANANUI_TV_TUNER", env_path("KYF31_ISDBT", "kyf31-isdbt"));
     char *argv[] = { (char *)isdbt, "-S", "-n", NULL };
     GError *error = NULL;
     int out_fd;
@@ -499,11 +499,18 @@ static int render(void *param, void *data)
 int main(void)
 {
     signal(SIGPIPE, SIG_IGN);
-    g_autofree char *data_dir = g_build_filename(g_get_user_data_dir(), "kyf31-tv", NULL);
+    g_autofree char *data_dir = g_build_filename(g_get_user_data_dir(), "bananui-tv", NULL);
+    if (!g_file_test(data_dir, G_FILE_TEST_EXISTS)) {
+        g_autofree char *old_dir = g_build_filename(g_get_user_data_dir(), "kyf31-tv", NULL);
+        if (g_file_test(old_dir, G_FILE_TEST_IS_DIR)) {
+            g_free(g_steal_pointer(&data_dir));
+            data_dir = g_strdup(old_dir);
+        }
+    }
     app.channels_path = g_build_filename(data_dir, "channels", NULL);
     app.last_path = g_build_filename(data_dir, "last", NULL);
     app.audio_ini = g_strdup(env_path("BANANUI_AUDIO_CONFIG", "/etc/bananui/audio.ini"));
-    app.keep_awake = g_build_filename(g_get_user_runtime_dir(), "keep-awake", "kyf31-tv", NULL);
+    app.keep_awake = g_build_filename(g_get_user_runtime_dir(), "keep-awake", "bananui-tv", NULL);
     app.channels = channels_load(app.channels_path);
     app.current = app.channels->len ? 0 : -1;
     g_autofree char *last = NULL;
@@ -514,7 +521,7 @@ int main(void)
     app.player = player_new(player_changed, NULL);
     app.loop = g_main_loop_new(NULL, FALSE);
 
-    app.wnd = bCreateFullscreenWindow("テレビ", "kyf31-tv");
+    app.wnd = bCreateFullscreenWindow("テレビ", "org.bananui.TV");
     if (!app.wnd) return 1;
     bRegisterEventHandler(&app.wnd->keydown, keydown, NULL);
     bRegisterEventHandler(&app.wnd->redraw, render, NULL);

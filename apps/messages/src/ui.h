@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MIT */
 /* Drawing helpers shared with the settings application. */
 #pragma once
 #include <bananui/bananui.h>

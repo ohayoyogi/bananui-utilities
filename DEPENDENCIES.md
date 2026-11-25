@@ -29,4 +29,4 @@ Meson >= 0.56、Ninja、Cコンパイラ、pkg-config、GLib >= 2.74、GIO、Pan
 
 表示はWayland、メモの共通入力はtext-input-v3と対応IMEを使用する。日本語のかな漢字変換はBananuiシェルの既存IMEで確認した。日本語表示には対応フォントも必要。
 
-アプリはKYF31のデバイスノードや端末制御を直接扱わない。シェル、コンポジタ、機種固有の設定・実機導入手順はこのリポジトリの管理範囲外。
+追加アプリには gio-unix-2.0、GPS には libm、TV には FFmpeg (libavformat, libavcodec, libavutil, libswscale, libswresample)、ALSA、スレッドが必要。TV は既定で無効。GPS は NMEA FIFO、カメラは外部サービス、TV は外部チューナーを使用する。既定のチューナーコマンドは `kyf31-isdbt` で、`BANANUI_TV_TUNER` で変更できる。シェルやサービスの提供が必要。

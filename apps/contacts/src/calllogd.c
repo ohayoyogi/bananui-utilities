@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MIT */
 #include "store.h"
 #include <glib-unix.h>
 #include <time.h>
@@ -80,7 +80,7 @@ static gboolean stop(gpointer data) { g_main_loop_quit(loop); return G_SOURCE_RE
 int main(int argc, char **argv)
 {
     if (argc > 2 || (argc == 2 && !g_str_equal(argv[1], "--session-bus"))) {
-        g_printerr("使い方：kyf31-calllogd [--session-bus（試験専用）]\n"); return 2;
+        g_printerr("使い方：bananui-calllogd [--session-bus（試験専用）]\n"); return 2;
     }
     GError *error = NULL;
     int lock = store_lock("calllogd.lock", TRUE, &error);

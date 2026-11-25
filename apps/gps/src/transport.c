@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: MIT */
 #include "transport.h"
 #include <linux/qrtr.h>
 #include <sys/socket.h>

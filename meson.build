@@ -1,6 +1,6 @@
 project('bananui-utilities', 'c', version: '0.2.0', license: 'MIT',
   meson_version: '>=0.56.0', default_options: ['c_std=gnu11', 'warning_level=2', 'werror=true'])
-add_project_arguments('-Wno-unused-parameter', language: 'c')
+add_project_arguments('-Wno-unused-parameter', '-D_FILE_OFFSET_BITS=64', '-D_TIME_BITS=64', language: 'c')
 glib = dependency('glib-2.0', version: '>=2.74')
 gio = dependency('gio-2.0')
 bananui = dependency('bananui2')
@@ -28,3 +28,19 @@ j2me_test = executable('test-j2me', 'tests/test-j2me.c', dependencies: j2me_dep)
 test('j2me-protocol', j2me_test)
 executable('test-runtime-window', 'tests/runtime-window.c', dependencies: [ui_dep, gio])
 executable('test-input-widget', 'tests/test-input-widget.c', dependencies: [bananui, pango])
+
+if not get_option('contacts').disabled()
+  subdir('apps/contacts')
+endif
+if not get_option('messages').disabled()
+  subdir('apps/messages')
+endif
+if not get_option('gps').disabled()
+  subdir('apps/gps')
+endif
+if not get_option('camera').disabled()
+  subdir('apps/camera')
+endif
+if not get_option('tv').disabled()
+  subdir('apps/tv')
+endif

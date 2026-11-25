@@ -1,8 +1,8 @@
 # Bananui Utilities 0.2
 
-テンキーで使うBananui向けのメモ帳、電卓、データフォルダ、J2MEアプリ管理。MIT License。
+テンキーで使うBananui向けのメモ帳、電卓、データフォルダ、J2ME管理、電話帳、メッセージ、現在地、カメラ、テレビのアプリ集。MIT License。
 
-Ubuntu 24.04／WSL2でローカル実装・ホスト検証。ARMビルドと実機での動作確認は未実施。
+追加アプリのビルドは `meson setup build -Dtv=enabled` と `meson compile -C build`。`contacts`, `messages`, `gps`, `camera`, `tv` の feature オプションで個別に切り替えられる。TV は既定で無効。
 
 ## ライセンス
 

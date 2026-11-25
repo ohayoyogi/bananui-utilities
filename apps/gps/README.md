@@ -1,6 +1,8 @@
+> ビルドとインストールのコマンドは utilities リポジトリのルートで実行してください。TV は `-Dtv=enabled` を指定します。
+
 # 現在地
 
-KYF31 用の位置情報サービス `kyf31-locd` と、キー操作専用の `kyf31-gps` です。
+bananui 向けの位置情報サービス `bananui-locd` と、キー操作専用の `bananui-gps` です。
 既存のモデム設定（スタンドアロン）で QRTR LOC のみを利用します。
 ネットワーク支援の設定変更やサーバーへの接続、QMUX デバイスへのアクセスはありません。
 
@@ -20,13 +22,13 @@ meson install -C build
 
 ```sh
 mkdir -p /run/bananui
-/usr/local/bin/kyf31-locd --nmea-fifo=/run/bananui/location.nmea
+/usr/local/bin/bananui-locd --nmea-fifo=/run/bananui/location.nmea
 ```
 
-UI は `XDG_RUNTIME_DIR=/run/bananui /usr/local/bin/kyf31-gps`。
+UI は `XDG_RUNTIME_DIR=/run/bananui /usr/local/bin/bananui-gps`。
 左ソフトキー・左右・決定で現在地／衛星一覧、上下で衛星を選択します。
 右ソフトキーで終了、クリアで一覧から現在地へ戻り、現在地では終了します。
-開いている間だけシェルの `keep-awake/kyf31-gps-<pid>` を使用します。
+開いている間だけシェルの `keep-awake/bananui-gps-<pid>` を使用します。
 ウェイクロックは取得しません。
 
 ## D-Bus
@@ -85,12 +87,7 @@ FIFO の利用自体は測位の参照を追加しないため、ツール利用
 
 ```sh
 meson test -C build --print-errorlogs
-cc -shared -fPIC ../tools/headless-shm.c -o build/headless-shm.so -ldl
-mkdir -p -m 700 /tmp/xdg-gps/shm
-BANANUI_TEST_SHM_DIR=/tmp/xdg-gps/shm LD_PRELOAD=/work/bananui-src/gps-app/build/headless-shm.so \
-SHOT_RUNTIME_DIR=/tmp/xdg-gps \
- APP='/work/bananui-src/gps-app/build/fake-loc --demo /work/bananui-src/gps-app/build/kyf31-locd /work/bananui-src/gps-app/build/kyf31-gps' \
- /work/bananui-src/tools/shot.sh /work/bananui-src/shots/gps/gps '-k F1'
+
 ```
 
 偽 LOC は `socketpair(AF_UNIX, SOCK_DGRAM)` を使います。
@@ -102,4 +99,4 @@ SHOT_RUNTIME_DIR=/tmp/xdg-gps \
 デーモン終了時の停止を確認します。
 座標データは35度・135度等の架空の値です。
 
-GPL-3.0-or-later。描画補助は同じツリーの messages-app の `ui.h` に基づきます。
+MIT。描画補助は同じツリーの messages-app の `ui.h` に基づきます。

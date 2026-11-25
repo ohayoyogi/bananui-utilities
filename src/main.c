@@ -20,7 +20,7 @@
 #include <errno.h>
 #include <string.h>
 
-enum Page { HOME, DISPLAY, BRIGHTNESS, DIM, BLANK, VOLUME, KEYS, ACTIONS, BATTERY, WIFI, INFO, SLEEP_LID, SLEEP_IDLE, SCALE, CELLULAR, APN, MANNER, FLASH, FLASH_APP, FLASH_STANDBY, STANDBY };
+enum Page { HOME, DISPLAY, BRIGHTNESS, DIM, BLANK, VOLUME, KEYS, ACTIONS, BATTERY, WIFI, INFO, SLEEP_LID, SLEEP_IDLE, SCALE, CELLULAR, APN, MANNER, FLASH, FLASH_APP, FLASH_STANDBY, STANDBY, INPUT };
 static struct {
     bWindow *wnd;
     GMainLoop *loop;
@@ -340,6 +340,15 @@ static void time_row(const char *label, enum Page page)
     g_autofree char *value = time_label(current_time(page));
     row("%s\n%s", label, value);
 }
+/* shell.ini [input] default: the mode ordinary text fields start in (the shell's default
+ * is hiragana). */
+static const char *const input_modes[] = {"hiragana", "alphabet"};
+static const char *const input_mode_labels[] = {"ひらがな", "英字"};
+static int input_mode(void)
+{
+    g_autofree char *v = string(app.shell, "input", "default");
+    return g_str_equal(g_strstrip(v), "alphabet");
+}
 static char *app_quality(void)
 {
     char *v = string(app.shell, "flash", "quality");
@@ -382,7 +391,7 @@ static void refresh(void)
     g_ptr_array_set_size(app.rows, 0);
     switch (app.page) {
     case HOME:
-        row("画面とスリープ"); row("待受画面"); row("音量"); row("マナーモード"); row("キー割り当て"); row("電池"); row("無線ＬＡＮ"); row("モバイルデータ"); row("Flash"); row("端末情報"); break;
+        row("画面とスリープ"); row("待受画面"); row("音量"); row("マナーモード"); row("キー割り当て"); row("文字入力"); row("電池"); row("無線ＬＡＮ"); row("モバイルデータ"); row("Flash"); row("端末情報"); break;
     case DISPLAY:
         row("明るさ");
         { g_autofree char *v = current_scale(); const char *label = scale_label(v);
@@ -428,6 +437,10 @@ static void refresh(void)
         for (guint i = 0; i < n; i++) row("%s%s", labels[i], g_str_equal(v, values[i]) ? "　✓" : "");
         break;
     }
+    case INPUT:
+        for (guint i = 0; i < G_N_ELEMENTS(input_modes); i++)
+            row("%s%s", input_mode_labels[i], (int)i == input_mode() ? "　✓" : "");
+        break;
     case STANDBY:
         for (guint i = 0; i < G_N_ELEMENTS(standby_switches); i++)
             row("%s\n%s", standby_switches[i].label, standby_switch(i) ? "表示する" : "表示しない");
@@ -599,13 +612,16 @@ static int keydown(void *param, void *data)
     else if (sym == XKB_KEY_Return || sym == XKB_KEY_Left || sym == XKB_KEY_Right) {
         int n = app.selected;
         if (app.page == HOME && sym == XKB_KEY_Return) {
-            static const enum Page pages[] = {DISPLAY, STANDBY, VOLUME, MANNER, KEYS, BATTERY, WIFI, CELLULAR, FLASH, INFO};
+            static const enum Page pages[] = {DISPLAY, STANDBY, VOLUME, MANNER, KEYS, INPUT, BATTERY, WIFI, CELLULAR, FLASH, INFO};
             app.parent_selected = n; open_page(pages[n]);
         } else if (app.page == DISPLAY && sym == XKB_KEY_Return) {
             static const enum Page pages[] = {BRIGHTNESS, SCALE, DIM, BLANK, SLEEP_IDLE, SLEEP_LID};
             open_page(pages[n]);
         }
         else if (app.page == MANNER && sym == XKB_KEY_Return) feedback_set(n);
+        else if (app.page == INPUT && sym == XKB_KEY_Return) {
+            if (save(app.shell, "input", "default", input_modes[n])) message("次に入力欄を開いたときから反映します");
+        }
         else if (app.page == STANDBY && sym == XKB_KEY_Return) {
             gboolean ok;
             if (n < (int)STANDBY_SECONDS)
@@ -679,7 +695,7 @@ static int keydown(void *param, void *data)
 }
 static int render(void *param, void *data)
 {
-    static const char *const titles[] = {"設定", "画面とスリープ", "明るさ", "暗くするまで", "消灯するまで", "音量", "キー割り当て", "割り当てる動作", "電池", "無線ＬＡＮ", "端末情報", "閉じたらスリープ", "消灯後にスリープ", "表示サイズ", "モバイルデータ", "APN", "マナーモード", "Flash", "アプリの画質", "待受の画質", "待受画面"};
+    static const char *const titles[] = {"設定", "画面とスリープ", "明るさ", "暗くするまで", "消灯するまで", "音量", "キー割り当て", "割り当てる動作", "電池", "無線ＬＡＮ", "端末情報", "閉じたらスリープ", "消灯後にスリープ", "表示サイズ", "モバイルデータ", "APN", "マナーモード", "Flash", "アプリの画質", "待受の画質", "待受画面", "文字入力"};
     gboolean system_bar = bSetSystemSoftkeys(app.wnd, app.page == APN && !app.input->active ? "保存" : "", app.page == APN ? "取消" : "", "", "");
     if (app.page == APN) {
         ui_background(app.wnd, titles[app.page], system_bar ? "" : app.input->active ? "決定：確定／入力終了　右：取消" : "左：保存  決定：再編集\n右：取消");
@@ -699,6 +715,8 @@ static int render(void *param, void *data)
         note = g_strdup_printf("現在：%s\n%s", value,
             app.page == SLEEP_IDLE ? "消灯してからの時間" :
             app.page == SLEEP_LID ? "閉じてからの時間" : "無操作になってからの時間");
+    } else if (app.page == INPUT) {
+        note = g_strdup("入力欄を開いたときの文字種\nURL・メール・数字などの欄は除く");
     } else if (app.page == STANDBY) {
         note = g_strdup("時計の秒：毎秒描き直すので\n電池の減りが少し早くなります");
     } else if (app.page == FLASH_APP || app.page == FLASH_STANDBY) {

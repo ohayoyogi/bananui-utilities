@@ -33,7 +33,7 @@ static AVCodecContext *decoder(AVStream *st) {
 static void fail(const char *message) { g_mutex_lock(&app.lock); g_free(app.error); app.error=g_strdup(message); app.paused=TRUE; g_mutex_unlock(&app.lock); }
 static gpointer decode(gpointer data) {
  AVFormatContext *fmt=NULL; AVCodecContext *v=NULL,*a=NULL; AVPacket *pkt=av_packet_alloc(); AVFrame *f=av_frame_alloc();
- struct SwsContext *sws=NULL; SwrContext *swr=NULL; snd_pcm_t *pcm=NULL; int vi,ai; gint64 base=g_get_monotonic_time(); double basepts=0, audio_clock=-1; gint64 audio_at=0; int16_t *samples=NULL; int cap=0; double origin=0, floor_v=0, floor_a=0;
+ struct SwsContext *sws=NULL; SwrContext *swr=NULL; snd_pcm_t *pcm=NULL; int vi,ai; gint64 base=g_get_monotonic_time(); double basepts=0, audio_clock=-1; gint64 audio_at=0; int16_t *samples=NULL; int cap=0, drain_phase=0; double origin=0, floor_v=0, floor_a=0;
  if (avformat_open_input(&fmt,app.path,NULL,NULL)<0 || avformat_find_stream_info(fmt,NULL)<0) { fail("動画ファイルを読み込めません"); goto end; }
  origin=fmt->start_time==AV_NOPTS_VALUE ? 0 : (double)fmt->start_time/AV_TIME_BASE;
  vi=av_find_best_stream(fmt,AVMEDIA_TYPE_VIDEO,-1,-1,NULL,0); ai=av_find_best_stream(fmt,AVMEDIA_TYPE_AUDIO,-1,-1,NULL,0);
@@ -53,11 +53,17 @@ static gpointer decode(gpointer data) {
    while (app.paused && !app.stop && app.seek<0) { awake(FALSE); if(pcm) snd_pcm_drop(pcm); g_cond_wait(&app.cond,&app.lock); if(pcm) snd_pcm_prepare(pcm); base=g_get_monotonic_time(); basepts=app.position; audio_clock=-1; }
    gboolean stop=app.stop; double seek=app.seek; app.seek=-1; gboolean paused=app.paused; g_mutex_unlock(&app.lock);
    if (stop) break;
-   if (seek>=0) { av_seek_frame(fmt,-1,(int64_t)((seek+origin)*AV_TIME_BASE),AVSEEK_FLAG_BACKWARD); if(v) avcodec_flush_buffers(v); if(a) avcodec_flush_buffers(a); if(pcm) { snd_pcm_drop(pcm); snd_pcm_prepare(pcm); } base=g_get_monotonic_time(); basepts=seek; floor_v=floor_a=seek; audio_clock=-1; g_mutex_lock(&app.lock); app.position=seek; g_mutex_unlock(&app.lock); }
+   if (seek>=0) { av_seek_frame(fmt,-1,(int64_t)((seek+origin)*AV_TIME_BASE),AVSEEK_FLAG_BACKWARD); if(v) avcodec_flush_buffers(v); if(a) avcodec_flush_buffers(a); if(pcm) { snd_pcm_drop(pcm); snd_pcm_prepare(pcm); } base=g_get_monotonic_time(); basepts=seek; floor_v=floor_a=seek; audio_clock=-1; drain_phase=0; g_mutex_lock(&app.lock); app.position=seek; g_mutex_unlock(&app.lock); }
    if (paused) continue;
-   if (av_read_frame(fmt,pkt)<0) { g_mutex_lock(&app.lock); app.paused=TRUE; g_mutex_unlock(&app.lock); continue; }
+   if (!drain_phase && av_read_frame(fmt,pkt)<0) drain_phase=1;
+   if (drain_phase) {
+     if (drain_phase==1 && !v) drain_phase++;
+     if (drain_phase==2 && !a) drain_phase++;
+     if (drain_phase>=3) { if(pcm) snd_pcm_drain(pcm); g_mutex_lock(&app.lock); app.paused=TRUE; g_mutex_unlock(&app.lock); drain_phase=0; continue; }
+     pkt->stream_index=drain_phase==1?vi:ai;
+   }
    AVCodecContext *ctx=pkt->stream_index==vi?v:pkt->stream_index==ai?a:NULL;
-   if (ctx && avcodec_send_packet(ctx,pkt)>=0) while(avcodec_receive_frame(ctx,f)>=0) {
+   if (ctx && avcodec_send_packet(ctx,drain_phase?NULL:pkt)>=0) while(avcodec_receive_frame(ctx,f)>=0) {
      AVStream *st=fmt->streams[pkt->stream_index]; double pts=f->best_effort_timestamp==AV_NOPTS_VALUE?0:f->best_effort_timestamp*av_q2d(st->time_base)-origin;
      if ((ctx==v && pts<floor_v) || (ctx==a && pts<floor_a)) { av_frame_unref(f); continue; }
      if(ctx==a && pcm && f->sample_rate>0) {
@@ -90,6 +96,7 @@ static gpointer decode(gpointer data) {
      av_frame_unref(f);
    }
    av_packet_unref(pkt);
+   if (drain_phase) drain_phase++;
  }
 end:
  if(pcm) { snd_pcm_drop(pcm); snd_pcm_close(pcm); } swr_free(&swr); sws_freeContext(sws); g_free(samples); av_frame_free(&f); av_packet_free(&pkt); avcodec_free_context(&v); avcodec_free_context(&a); avformat_close_input(&fmt); return NULL;

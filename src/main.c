@@ -20,7 +20,7 @@
 #include <errno.h>
 #include <string.h>
 
-enum Page { HOME, DISPLAY, BRIGHTNESS, DIM, BLANK, VOLUME, KEYS, ACTIONS, BATTERY, WIFI, INFO, SLEEP_LID, SLEEP_IDLE, SCALE, CELLULAR, APN, MANNER, FLASH, FLASH_APP, FLASH_STANDBY };
+enum Page { HOME, DISPLAY, BRIGHTNESS, DIM, BLANK, VOLUME, KEYS, ACTIONS, BATTERY, WIFI, INFO, SLEEP_LID, SLEEP_IDLE, SCALE, CELLULAR, APN, MANNER, FLASH, FLASH_APP, FLASH_STANDBY, STANDBY };
 static struct {
     bWindow *wnd;
     GMainLoop *loop;
@@ -49,6 +49,14 @@ static const char *const app_qualities[] = {"auto", "low", "medium", "high"};
 static const char *const app_quality_labels[] = {"作品に任せる", "低（速い）", "中", "高（なめらか）"};
 static const char *const standby_qualities[] = {"low", "medium", "high"};
 static const char *const standby_quality_labels[] = {"低（速い）", "中", "高（なめらか）"};
+/* Standby switches in home.ini [home], which the shell watches. The default is what the
+ * shell assumes when the key is missing. */
+static const struct { const char *key, *label; gboolean fallback; } standby_switches[] = {
+    {"calendar", "カレンダー", FALSE},
+    {"date", "日付", TRUE},
+    {"status-line", "回線名（画面上部）", TRUE},
+};
+#define STANDBY_SECONDS G_N_ELEMENTS(standby_switches)
 static const char *const key_names[] = {"f1", "f2", "f3", "side"};
 static const char *const key_labels[] = {"F1", "F2", "F3", "側面キー"};
 
@@ -239,6 +247,20 @@ static gboolean boolean(const char *path, const char *group, const char *key)
     g_key_file_unref(file);
     return value;
 }
+static gboolean standby_switch(guint i)
+{
+    GKeyFile *file = load(app.home);
+    g_autoptr(GError) error = NULL;
+    gboolean value = g_key_file_get_boolean(file, "home", standby_switches[i].key, &error);
+    g_key_file_unref(file);
+    return error ? standby_switches[i].fallback : value;
+}
+static char *string(const char *path, const char *group, const char *key);
+static gboolean standby_seconds(void)
+{
+    g_autofree char *v = string(app.home, "home", "clock-format");
+    return strstr(v, "%S") != NULL;
+}
 static char *string(const char *path, const char *group, const char *key)
 {
     GKeyFile *file = load(path);
@@ -360,7 +382,7 @@ static void refresh(void)
     g_ptr_array_set_size(app.rows, 0);
     switch (app.page) {
     case HOME:
-        row("画面とスリープ"); row("音量"); row("マナーモード"); row("キー割り当て"); row("電池"); row("無線ＬＡＮ"); row("モバイルデータ"); row("Flash"); row("端末情報"); break;
+        row("画面とスリープ"); row("待受画面"); row("音量"); row("マナーモード"); row("キー割り当て"); row("電池"); row("無線ＬＡＮ"); row("モバイルデータ"); row("Flash"); row("端末情報"); break;
     case DISPLAY:
         row("明るさ");
         { g_autofree char *v = current_scale(); const char *label = scale_label(v);
@@ -406,6 +428,11 @@ static void refresh(void)
         for (guint i = 0; i < n; i++) row("%s%s", labels[i], g_str_equal(v, values[i]) ? "　✓" : "");
         break;
     }
+    case STANDBY:
+        for (guint i = 0; i < G_N_ELEMENTS(standby_switches); i++)
+            row("%s\n%s", standby_switches[i].label, standby_switch(i) ? "表示する" : "表示しない");
+        row("時計の秒\n%s", standby_seconds() ? "表示する" : "表示しない");
+        break;
     case BRIGHTNESS: brightness_rows(); break;
     case VOLUME: {
         int n = CLAMP(integer(app.audio, "volume", "master", 5), 0, 10);
@@ -572,13 +599,21 @@ static int keydown(void *param, void *data)
     else if (sym == XKB_KEY_Return || sym == XKB_KEY_Left || sym == XKB_KEY_Right) {
         int n = app.selected;
         if (app.page == HOME && sym == XKB_KEY_Return) {
-            static const enum Page pages[] = {DISPLAY, VOLUME, MANNER, KEYS, BATTERY, WIFI, CELLULAR, FLASH, INFO};
+            static const enum Page pages[] = {DISPLAY, STANDBY, VOLUME, MANNER, KEYS, BATTERY, WIFI, CELLULAR, FLASH, INFO};
             app.parent_selected = n; open_page(pages[n]);
         } else if (app.page == DISPLAY && sym == XKB_KEY_Return) {
             static const enum Page pages[] = {BRIGHTNESS, SCALE, DIM, BLANK, SLEEP_IDLE, SLEEP_LID};
             open_page(pages[n]);
         }
         else if (app.page == MANNER && sym == XKB_KEY_Return) feedback_set(n);
+        else if (app.page == STANDBY && sym == XKB_KEY_Return) {
+            gboolean ok;
+            if (n < (int)STANDBY_SECONDS)
+                ok = save(app.home, "home", standby_switches[n].key, standby_switch(n) ? "false" : "true");
+            else
+                ok = save(app.home, "home", "clock-format", standby_seconds() ? "%H:%M" : "%H:%M:%S");
+            if (ok) message("待受に反映しました");
+        }
         else if (app.page == FLASH && sym == XKB_KEY_Return) open_page(n == 0 ? FLASH_APP : FLASH_STANDBY);
         else if (app.page == FLASH_APP && sym == XKB_KEY_Return) {
             if (save(app.shell, "flash", "quality", app_qualities[n])) { open_page(FLASH); message("次に開く作品から反映します"); }
@@ -644,7 +679,7 @@ static int keydown(void *param, void *data)
 }
 static int render(void *param, void *data)
 {
-    static const char *const titles[] = {"設定", "画面とスリープ", "明るさ", "暗くするまで", "消灯するまで", "音量", "キー割り当て", "割り当てる動作", "電池", "無線ＬＡＮ", "端末情報", "閉じたらスリープ", "消灯後にスリープ", "表示サイズ", "モバイルデータ", "APN", "マナーモード", "Flash", "アプリの画質", "待受の画質"};
+    static const char *const titles[] = {"設定", "画面とスリープ", "明るさ", "暗くするまで", "消灯するまで", "音量", "キー割り当て", "割り当てる動作", "電池", "無線ＬＡＮ", "端末情報", "閉じたらスリープ", "消灯後にスリープ", "表示サイズ", "モバイルデータ", "APN", "マナーモード", "Flash", "アプリの画質", "待受の画質", "待受画面"};
     gboolean system_bar = bSetSystemSoftkeys(app.wnd, app.page == APN && !app.input->active ? "保存" : "", app.page == APN ? "取消" : "", "", "");
     if (app.page == APN) {
         ui_background(app.wnd, titles[app.page], system_bar ? "" : app.input->active ? "決定：確定／入力終了　右：取消" : "左：保存  決定：再編集\n右：取消");
@@ -664,6 +699,8 @@ static int render(void *param, void *data)
         note = g_strdup_printf("現在：%s\n%s", value,
             app.page == SLEEP_IDLE ? "消灯してからの時間" :
             app.page == SLEEP_LID ? "閉じてからの時間" : "無操作になってからの時間");
+    } else if (app.page == STANDBY) {
+        note = g_strdup("時計の秒：毎秒描き直すので\n電池の減りが少し早くなります");
     } else if (app.page == FLASH_APP || app.page == FLASH_STANDBY) {
         note = g_strdup("低：ふちが粗いが約2倍速い\n中と高：なめらか、速さは同じ");
     } else if (app.page == SCALE) {

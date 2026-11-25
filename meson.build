@@ -41,6 +41,9 @@ endif
 if not get_option('camera').disabled()
   subdir('apps/camera')
 endif
+if not get_option('settings').disabled()
+  subdir('apps/settings')
+endif
 if not get_option('tv').disabled()
   subdir('apps/tv')
 endif

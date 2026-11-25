@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
-cd "$(dirname "$0")/.."
-_build-manner/mock-feedback &
+cd "$(dirname "$0")/../../.."
+_build-suite/apps/settings/settings-mock-feedback &
 mock=$!
 app=
 cleanup() {
@@ -10,6 +10,6 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 sleep 1
-_build-manner/bananui-settings &
+_build-suite/apps/settings/bananui-settings &
 app=$!
 wait "$app"

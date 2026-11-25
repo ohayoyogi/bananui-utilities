@@ -1,10 +1,10 @@
-KYF31 用の設定アプリです。C、bananui2、GLib/GIO、Pango/Cairo を使います。
+bananui の設定アプリです（KYF31 で開発）。C、bananui2、GLib/GIO、Pango/Cairo を使います。
 
 ```
-meson setup _build --prefix=/usr/local
-ninja -C _build
-meson test -C _build --print-errorlogs
-ninja -C _build install
+meson setup _build-suite --prefix=/usr/local   # at the top of bananui-utilities
+ninja -C _build-suite
+meson test -C _build-suite --print-errorlogs
+ninja -C _build-suite install
 ```
 
 「画面とスリープ」では明るさ、表示サイズ、暗転・消灯・消灯後のスリープ時間、閉じたときの
@@ -37,8 +37,6 @@ wwan0 の状態とアドレスを表示します。APN は `/etc/default/wroomd`
 （既定 `/sys/class/power_supply`）で指定できます。待機時間などは従来どおり
 `$XDG_CONFIG_HOME/bananui/shell.ini` があればそちらを優先します。
 
-操作方法、設定ファイル、端末への導入方法と検証結果は、ワークスペースの
-`codex/settings-report.md` を参照してください。
 
 ## 追加設定ページ（settings.d）
 

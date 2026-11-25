@@ -1,8 +1,8 @@
 # Bananui Utilities 0.2
 
-テンキーで使うBananui向けのメモ帳、電卓、データフォルダ、J2ME管理、電話帳、メッセージ、現在地、カメラ、テレビのアプリ集。MIT License。
+テンキーで使うBananui向けのメモ帳、電卓、データフォルダ、J2ME管理、電話帳、メッセージ、現在地、カメラ、テレビ、設定のアプリ集。MIT License。
 
-追加アプリのビルドは `meson setup build -Dtv=enabled` と `meson compile -C build`。`contacts`, `messages`, `gps`, `camera`, `tv` の feature オプションで個別に切り替えられる。TV は既定で無効。
+追加アプリのビルドは `meson setup build -Dtv=enabled` と `meson compile -C build`。`contacts`, `messages`, `gps`, `camera`, `tv`, `settings` の feature オプションで個別に切り替えられる。TV は既定で無効。設定アプリ（`apps/settings`）は、他のパッケージが `bananui/settings.d/*.ini` を置くとページが増える（[apps/settings/README.md](apps/settings/README.md)）。
 
 ## ライセンス
 

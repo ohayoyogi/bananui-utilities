@@ -67,9 +67,37 @@ static void publish_video_frame(struct SwsContext **sws, AVFormatContext *fmt, A
         app.frame = surface;
         app.aspect = aspect;
         if (audio_clock < 0)
-            app.position = MAX(0, pts);
+            app.position = MAX(app.position, pts);
         g_mutex_unlock(&app.lock);
         request_redraw();
+    }
+}
+/*
+ * Open the default ALSA device for 48 kHz stereo. The pcm is closed and opened again after
+ * every pause and seek: on the phone, a pcm that was dropped and prepared accepted writes
+ * without ever starting, so the audio clock ran at decode speed and every video frame was
+ * dropped as late.
+ */
+static snd_pcm_t *open_pcm(void)
+{
+    snd_pcm_t *pcm = NULL;
+    int err = snd_pcm_open(&pcm, "default", SND_PCM_STREAM_PLAYBACK, 0);
+    if (err >= 0)
+        err = snd_pcm_set_params(pcm, SND_PCM_FORMAT_S16_LE, SND_PCM_ACCESS_RW_INTERLEAVED, 2,
+                                 48000, 1, 200000);
+    if (err < 0) {
+        if (pcm)
+            snd_pcm_close(pcm);
+        return NULL;
+    }
+    return pcm;
+}
+static void close_pcm(snd_pcm_t **pcm)
+{
+    if (*pcm) {
+        snd_pcm_drop(*pcm);
+        snd_pcm_close(*pcm);
+        *pcm = NULL;
     }
 }
 static gpointer decode(gpointer data)
@@ -107,15 +135,12 @@ static gpointer decode(gpointer data)
         fail("対応する映像や音声がありません");
         goto end;
     }
+    /* has_audio: audio is played (the pcm is reopened after pauses and seeks). */
+    gboolean has_audio = FALSE;
     if (a) {
-        int err = snd_pcm_open(&pcm, "default", SND_PCM_STREAM_PLAYBACK, 0);
-        if (err >= 0)
-            err = snd_pcm_set_params(pcm, SND_PCM_FORMAT_S16_LE, SND_PCM_ACCESS_RW_INTERLEAVED, 2,
-                                     48000, 1, 200000);
-        if (err < 0) {
-            if (pcm)
-                snd_pcm_close(pcm);
-            pcm = NULL;
+        pcm = open_pcm();
+        has_audio = pcm != NULL;
+        if (!pcm) {
             g_mutex_lock(&app.lock);
             app.error = g_strdup("音声を出力できません。映像のみ再生します");
             app.warning_until = g_get_monotonic_time() + 3 * G_USEC_PER_SEC;
@@ -135,17 +160,19 @@ static gpointer decode(gpointer data)
         g_mutex_lock(&app.lock);
         while (app.paused && !app.stop && app.seek < 0) {
             awake(FALSE);
-            if (pcm)
-                snd_pcm_drop(pcm);
+            close_pcm(&pcm);
             g_cond_wait(&app.cond, &app.lock);
-            if (pcm)
-                snd_pcm_prepare(pcm);
+            if (has_audio && !pcm)
+                pcm = open_pcm();
             base = g_get_monotonic_time();
             basepts = app.position;
             audio_clock = -1;
         }
         gboolean stop = app.stop;
         double seek = app.seek;
+        /* Show the target at once: the OSD falls back to the position when seek is -1. */
+        if (seek >= 0)
+            app.position = seek;
         app.seek = -1;
         gboolean paused = app.paused;
         g_mutex_unlock(&app.lock);
@@ -172,9 +199,9 @@ static gpointer decode(gpointer data)
                     avcodec_flush_buffers(a);
             }
             preview = paused && v;
-            if (pcm) {
-                snd_pcm_drop(pcm);
-                snd_pcm_prepare(pcm);
+            if (has_audio) {
+                close_pcm(&pcm);
+                pcm = open_pcm();
             }
             base = g_get_monotonic_time();
             basepts = seek;
@@ -255,23 +282,41 @@ static gpointer decode(gpointer data)
                         g_mutex_unlock(&app.lock);
                         for (int i = 0; i < n * 2; i++)
                             samples[i] = CLAMP((int)samples[i] * vol / 100, -32768, 32767);
+                        gboolean written = TRUE;
                         for (int i = 0; i < n;) {
                             snd_pcm_sframes_t w = snd_pcm_writei(pcm, samples + i * 2, n - i);
                             if (w < 0) {
-                                if (snd_pcm_recover(pcm, (int)w, 1) < 0)
+                                if (snd_pcm_recover(pcm, (int)w, 1) < 0) {
+                                    written = FALSE;
                                     break;
-                            } else if (w == 0)
+                                }
+                            } else if (w == 0) {
+                                written = FALSE;
                                 break;
-                            else
+                            } else
                                 i += (int)w;
                         }
                         snd_pcm_sframes_t delay = 0;
                         snd_pcm_delay(pcm, &delay);
+                        snd_pcm_state_t state = snd_pcm_state(pcm);
+                        /* A prepared pcm holding none of what was just written never starts. */
+                        if (!written ||
+                            (state != SND_PCM_STATE_RUNNING && state != SND_PCM_STATE_PREPARED) ||
+                            (state == SND_PCM_STATE_PREPARED && delay <= 0)) {
+                            /* The audio did not go out: do not let it drive the clock. */
+                            audio_clock = -1;
+                            base = g_get_monotonic_time();
+                            basepts = pts;
+                            av_frame_unref(f);
+                            continue;
+                        }
                         audio_clock =
                             video_audio_clock(pts, f->nb_samples, f->sample_rate, delay, 48000);
                         audio_at = g_get_monotonic_time();
                         g_mutex_lock(&app.lock);
-                        app.position = MAX(0, audio_clock);
+                        /* The pcm delay wobbles by ~0.1 s; never let the shown time step back
+                         * (seeks set the position directly). */
+                        app.position = MAX(app.position, audio_clock);
                         g_mutex_unlock(&app.lock);
                     }
                 } else if (ctx == a && !pcm && !v) {
@@ -279,7 +324,7 @@ static gpointer decode(gpointer data)
                     if (pts > clock)
                         g_usleep((gulong)(MIN(pts - clock, 0.2) * 1e6));
                     g_mutex_lock(&app.lock);
-                    app.position = MAX(0, pts);
+                    app.position = MAX(app.position, pts);
                     g_mutex_unlock(&app.lock);
                 } else if (ctx == v) {
                     double clock = audio_clock >= 0

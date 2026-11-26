@@ -5,5 +5,8 @@
 override_dh_auto_configure:
 	dh_auto_configure -- -Dsettings=disabled -Dtv=disabled -Dvideo=enabled -Dcontacts=enabled -Dmessages=enabled -Dgps=enabled -Dcamera=enabled
 
+# Shipped, not enabled: a device turns the services on explicitly.
 override_dh_installsystemd:
-	dh_installsystemd --no-enable --no-start
+	for unit in bananui-smsd bananui-calllogd bananui-locd; do \
+		dh_installsystemd --no-enable --no-start --name=$$unit || exit 1; \
+	done

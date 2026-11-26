@@ -5,6 +5,7 @@
 #include <libavutil/log.h>
 #include <signal.h>
 #include <math.h>
+#include <string.h>
 struct VideoApp app;
 static gboolean quit(gpointer data)
 {
@@ -20,6 +21,26 @@ static int focusout(void *param, void *data)
     awake(FALSE);
     bRequestFrame(app.wnd);
     return 0;
+}
+/*
+ * Key repeat comes every few tens of ms once a key is held a little, and each event used to
+ * add another 10 s, so a slightly long press jumped 30 s. Take the press itself; only when
+ * the key is still down after SEEK_HOLD_MS, seek again at most once per SEEK_REPEAT_MS.
+ */
+#define SEEK_HOLD_MS 800
+#define SEEK_REPEAT_MS 400
+static gboolean seek_allowed(const bKeyEvent *e)
+{
+    static gint64 pressed, last;
+    gint64 now = g_get_monotonic_time();
+    if (!e->is_repeat) {
+        pressed = last = now;
+        return TRUE;
+    }
+    if (now - pressed < SEEK_HOLD_MS * 1000 || now - last < SEEK_REPEAT_MS * 1000)
+        return FALSE;
+    last = now;
+    return TRUE;
 }
 static int keydown(void *param, void *data)
 {
@@ -76,8 +97,9 @@ static int keydown(void *param, void *data)
             app.volume = MIN(150, app.volume + 10);
         else if (k == XKB_KEY_Down)
             app.volume = MAX(0, app.volume - 10);
-        else if (k == XKB_KEY_Left || k == XKB_KEY_Right || k == XKB_KEY_1 || k == XKB_KEY_3 ||
-                 k == XKB_KEY_0) {
+        else if ((k == XKB_KEY_Left || k == XKB_KEY_Right || k == XKB_KEY_1 || k == XKB_KEY_3 ||
+                  k == XKB_KEY_0) &&
+                 seek_allowed(e)) {
             double delta = k == XKB_KEY_Left    ? -10
                            : k == XKB_KEY_Right ? 10
                            : k == XKB_KEY_1     ? -60
@@ -105,6 +127,74 @@ static int keydown(void *param, void *data)
     bRequestFrame(app.wnd);
     return 0;
 }
+/*
+ * The library list. File names are often long and the phone's screen is narrow (192 px
+ * at scale 2.5), so names wrap to as many lines as they need instead of being cut; rows
+ * therefore differ in height. Each row is "name\ndetails".
+ */
+/* A layout that wraps to as many lines as needed, never ellipsized. */
+static PangoLayout *full_layout(cairo_t *cr, const char *text, int width, int size)
+{
+    PangoLayout *layout = ui_layout(cr, text, width, size, FALSE);
+    pango_layout_set_height(layout, -1000);
+    pango_layout_set_ellipsize(layout, PANGO_ELLIPSIZE_NONE);
+    return layout;
+}
+static int full_height(cairo_t *cr, const char *text, int width, int size)
+{
+    PangoLayout *layout = full_layout(cr, text, width, size);
+    int w, h;
+    pango_layout_get_pixel_size(layout, &w, &h);
+    g_object_unref(layout);
+    return h;
+}
+static void draw_full(cairo_t *cr, const char *text, double x, double y, int width, int size)
+{
+    PangoLayout *layout = full_layout(cr, text, width, size);
+    cairo_move_to(cr, x, y);
+    pango_cairo_show_layout(cr, layout);
+    g_object_unref(layout);
+}
+static int library_row_height(cairo_t *cr, const char *name, int width)
+{
+    return full_height(cr, name, width, 14) + 26;
+}
+static void draw_library(bWindow *w, GPtrArray *rows, double bottom)
+{
+    cairo_t *cr = w->renderer;
+    const double top = 48;
+    int width = w->width - 26;
+    int n = rows->len;
+    g_autofree int *heights = g_new(int, n);
+    for (int i = 0; i < n; i++) {
+        const char *value = g_ptr_array_index(rows, i);
+        g_autofree char *name = g_strndup(value, strcspn(value, "\n"));
+        heights[i] = library_row_height(cr, name, width);
+    }
+    /* Scroll so that the selected row ends on screen. */
+    int start = 0;
+    double used = 0;
+    for (int i = 0; i <= app.selected && i < n; i++)
+        used += heights[i];
+    while (start < app.selected && used > bottom - top - 4)
+        used -= heights[start++];
+    double y = top;
+    for (int i = start; i < n && y < bottom; i++) {
+        const char *value = g_ptr_array_index(rows, i);
+        const char *newline = strchr(value, '\n');
+        g_autofree char *name = g_strndup(value, newline ? newline - value : (gssize)strlen(value));
+        if (i == app.selected) {
+            cairo_set_source_rgb(cr, .09, .4, .52);
+            cairo_rectangle(cr, 5, y, w->width - 10, heights[i] - 2);
+            cairo_fill(cr);
+        }
+        cairo_set_source_rgb(cr, .94, .97, 1);
+        draw_full(cr, name, 12, y + 1, width, 14);
+        if (newline)
+            ui_line(cr, newline + 1, 12, y + heights[i] - 22, width, 12);
+        y += heights[i];
+    }
+}
 static int render(void *param, void *data)
 {
     bWindow *w = app.wnd;
@@ -128,7 +218,7 @@ static int render(void *param, void *data)
                     duration < 0 ? g_strdup("確認中") : video_format_time(duration);
                 g_ptr_array_add(rows, g_strdup_printf("%s\n%s　%s", base, time, size));
             }
-            ui_list(w, rows, app.selected, 48, bottom);
+            draw_library(w, rows, bottom);
         }
         return 1;
     }
@@ -161,28 +251,45 @@ static int render(void *param, void *data)
         ui_text(cr, app.error, 12, w->height / 2, w->width - 24, 14);
     }
     if (app.paused || g_get_monotonic_time() < app.overlay || app.menu) {
+        g_autofree char *title = g_path_get_basename(app.path);
+        int title_h = full_height(cr, title, w->width - 20, 13) + 10;
         cairo_set_source_rgba(cr, .02, .06, .1, .85);
-        cairo_rectangle(cr, 0, 0, w->width, 45);
+        cairo_rectangle(cr, 0, 0, w->width, title_h);
         cairo_rectangle(cr, 0, w->height - 100, w->width, 100);
         cairo_fill(cr);
         cairo_set_source_rgb(cr, 1, 1, 1);
-        g_autofree char *name = g_path_get_basename(app.path),
-                        *pos = video_format_time(app.position),
+        /* The phone runs at scale 2.5 (192 px wide): keep each line short enough to fit
+         * without ellipsis, so time and volume stay readable. */
+        double shown = app.seek >= 0 ? app.seek : app.position;
+        g_autofree char *pos = video_format_time(shown),
                         *dur = video_format_time(app.duration),
-                        *line = g_strdup_printf("%s  %s / %s  音量 %d%%",
-                                                app.paused ? "Ⅱ 一時停止" : "▶ 再生", pos, dur,
-                                                app.volume);
-        ui_line(cr, name, 10, 10, w->width - 20, 15);
-        ui_line(cr, line, 10, w->height - 90, w->width - 20, 12);
-        cairo_rectangle(
-            cr, 10, w->height - 65,
-            (w->width - 20) * (app.duration > 0 ? CLAMP(app.position / app.duration, 0, 1) : 0), 5);
+                        *time = g_strdup_printf("%s %s / %s", app.paused ? "Ⅱ" : "▶", pos, dur),
+                        *volume = g_strdup_printf("音量 %d%%", app.volume);
+        draw_full(cr, title, 10, 5, w->width - 20, 13);
+        ui_line(cr, time, 10, w->height - 96, w->width - 20, 13);
+        cairo_rectangle(cr, 10, w->height - 74, w->width - 20, 5);
+        cairo_set_source_rgba(cr, 1, 1, 1, .25);
         cairo_fill(cr);
+        cairo_set_source_rgb(cr, 1, 1, 1);
+        cairo_rectangle(
+            cr, 10, w->height - 74,
+            (w->width - 20) * (app.duration > 0 ? CLAMP(shown / app.duration, 0, 1) : 0), 5);
+        cairo_fill(cr);
+        ui_line(cr, volume, 10, w->height - 62, w->width - 20, 13);
         if (app.menu) {
-            g_autofree char *s =
-                g_strdup_printf("%s\n%s\n破棄: %d", app.info ? "情報" : "回転：決定",
-                                app.details ? app.details : "", app.dropped);
-            ui_text(cr, s, 10, 50, w->width - 20, 13);
+            /* A backdrop so the text stays readable over the video. */
+            cairo_set_source_rgba(cr, .02, .06, .1, .85);
+            cairo_rectangle(cr, 0, title_h, w->width, 4 * 18 + 12);
+            cairo_fill(cr);
+            cairo_set_source_rgb(cr, 1, 1, 1);
+            g_autofree char *dropped = g_strdup_printf("破棄: %d", app.dropped);
+            g_auto(GStrv) details = g_strsplit(app.details ? app.details : "", "\n", -1);
+            double y = title_h + 5;
+            ui_line(cr, app.info ? "情報" : "回転：決定", 10, y, w->width - 20, 13);
+            y += 18;
+            for (int i = 0; details[i]; i++, y += 18)
+                ui_line(cr, details[i], 10, y, w->width - 20, 12);
+            ui_line(cr, dropped, 10, y, w->width - 20, 12);
         }
     }
     g_mutex_unlock(&app.lock);

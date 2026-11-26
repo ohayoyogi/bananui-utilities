@@ -15,6 +15,8 @@ struct VideoApp {
     GMutex lock;
     GCond cond;
     gboolean stop, paused;
+    /* Paused because playback reached the end (not by the user). */
+    gboolean ended;
     double seek, position, duration, aspect;
     int volume, dropped;
     cairo_surface_t *frame;

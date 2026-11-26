@@ -4,6 +4,7 @@
 #include <libavutil/channel_layout.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 static int write_packets(AVFormatContext *out, AVCodecContext *c, AVStream *st, AVFrame *f)
 {
@@ -22,8 +23,13 @@ static int write_packets(AVFormatContext *out, AVCodecContext *c, AVStream *st, 
 }
 int main(int argc, char **argv)
 {
-    if (argc != 2) {
-        fprintf(stderr, "usage: generate-video OUTPUT.avi\n");
+    if (argc != 2 && argc != 3) {
+        fprintf(stderr, "usage: generate-video OUTPUT.avi [SECONDS]\n");
+        return 1;
+    }
+    int frames = argc == 3 ? 30 * atoi(argv[2]) : 150;
+    if (frames <= 0) {
+        fprintf(stderr, "generate-video: SECONDS must be positive\n");
         return 1;
     }
     AVFormatContext *out = NULL;
@@ -81,7 +87,7 @@ int main(int argc, char **argv)
     af->nb_samples = 1600;
     if (av_frame_get_buffer(af, 0) < 0)
         goto end;
-    for (int i = 0; i < 150; i++) {
+    for (int i = 0; i < frames; i++) {
         if (av_frame_make_writable(vf) < 0 || av_frame_make_writable(af) < 0)
             goto end;
         for (int y = 0; y < 360; y++)

@@ -87,6 +87,9 @@ static gpointer decode(gpointer data)
     gint64 audio_at = 0;
     int16_t *samples = NULL;
     int cap = 0, drain_phase = 0;
+    /* drained: the decoders were sent the end-of-stream packet; preview: show one frame
+     * after a seek while paused. */
+    gboolean drained = FALSE, preview = FALSE;
     double origin = 0, floor_v = 0, floor_a = 0;
     if (avformat_open_input(&fmt, app.path, NULL, NULL) < 0 ||
         avformat_find_stream_info(fmt, NULL) < 0) {
@@ -150,10 +153,25 @@ static gpointer decode(gpointer data)
             break;
         if (seek >= 0) {
             av_seek_frame(fmt, -1, (int64_t)((seek + origin) * AV_TIME_BASE), AVSEEK_FLAG_BACKWARD);
-            if (v)
-                avcodec_flush_buffers(v);
-            if (a)
-                avcodec_flush_buffers(a);
+            if (drained) {
+                /* A flushed decoder that has been drained to the end gives no more frames
+                 * (seen with frame-threaded MPEG-4), so open fresh ones. */
+                if (v) {
+                    avcodec_free_context(&v);
+                    v = decoder(fmt->streams[vi]);
+                }
+                if (a) {
+                    avcodec_free_context(&a);
+                    a = decoder(fmt->streams[ai]);
+                }
+                drained = FALSE;
+            } else {
+                if (v)
+                    avcodec_flush_buffers(v);
+                if (a)
+                    avcodec_flush_buffers(a);
+            }
+            preview = paused && v;
             if (pcm) {
                 snd_pcm_drop(pcm);
                 snd_pcm_prepare(pcm);
@@ -167,11 +185,18 @@ static gpointer decode(gpointer data)
             app.position = seek;
             g_mutex_unlock(&app.lock);
         }
-        if (paused)
+        if (paused && !preview)
             continue;
         if (!drain_phase && av_read_frame(fmt, pkt) < 0)
             drain_phase = 1;
+        if (drain_phase && preview) {
+            /* Seeked to the very end while paused: nothing left to show. */
+            preview = FALSE;
+            drain_phase = 0;
+            continue;
+        }
         if (drain_phase) {
+            drained = TRUE;
             if (drain_phase == 1 && !v)
                 drain_phase++;
             if (drain_phase == 2 && !a)
@@ -181,6 +206,9 @@ static gpointer decode(gpointer data)
                     snd_pcm_drain(pcm);
                 g_mutex_lock(&app.lock);
                 app.paused = TRUE;
+                app.ended = TRUE;
+                if (app.duration > 0)
+                    app.position = app.duration;
                 g_mutex_unlock(&app.lock);
                 request_redraw();
                 drain_phase = 0;
@@ -199,7 +227,12 @@ static gpointer decode(gpointer data)
                     av_frame_unref(f);
                     continue;
                 }
-                if (ctx == a && pcm && f->sample_rate > 0) {
+                if (preview && ctx == a) {
+                    /* Paused: no sound while looking for the frame to show. */
+                } else if (ctx == v && preview) {
+                    publish_video_frame(&sws, fmt, st, f, pts, -1);
+                    preview = FALSE;
+                } else if (ctx == a && pcm && f->sample_rate > 0) {
                     if (!swr) {
                         AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
                         if (swr_alloc_set_opts2(&swr, &stereo, AV_SAMPLE_FMT_S16, 48000,
@@ -312,6 +345,7 @@ void play(const char *path)
     app.player = TRUE;
     app.stop = FALSE;
     app.paused = FALSE;
+    app.ended = FALSE;
     app.seek = -1;
     app.position = app.duration = 0;
     app.warning_until = 0;

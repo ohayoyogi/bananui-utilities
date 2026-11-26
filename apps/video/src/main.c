@@ -61,7 +61,13 @@ static int keydown(void *param, void *data)
     } else {
         g_mutex_lock(&app.lock);
         if (k == XKB_KEY_Return) {
-            app.paused = !app.paused;
+            if (app.ended) {
+                /* At the end, play starts again from the beginning. */
+                app.seek = 0;
+                app.paused = FALSE;
+                app.ended = FALSE;
+            } else
+                app.paused = !app.paused;
             g_cond_signal(&app.cond);
             awake(!app.paused);
         } else if ((k == XKB_KEY_asterisk || k == BANANUI_KEY_Star))
@@ -79,6 +85,12 @@ static int keydown(void *param, void *data)
             app.seek = k == XKB_KEY_0 ? 0
                                       : CLAMP((app.seek >= 0 ? app.seek : app.position) + delta, 0,
                                               app.duration > 0 ? app.duration : G_MAXDOUBLE);
+            if (app.ended) {
+                /* Seeking back from the end resumes playback. */
+                app.ended = FALSE;
+                app.paused = FALSE;
+                awake(TRUE);
+            }
             g_cond_signal(&app.cond);
         }
         g_mutex_unlock(&app.lock);

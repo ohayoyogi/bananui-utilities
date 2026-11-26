@@ -8,6 +8,7 @@ __pycache__/
 /debian/debhelper-build-stamp
 /debian/files
 /debian/*.debhelper.log
+/debian/*.debhelper
 /debian/*.substvars
 /debian/tmp/
 /debian/libbananui2-*/

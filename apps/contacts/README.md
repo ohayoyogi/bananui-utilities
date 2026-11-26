@@ -27,6 +27,8 @@ BANANUI_CONTACTS_DIR=/var/lib/bananui /usr/local/bin/bananui-calllogd &
 
 デーモンはシステムバスを使います。標準のシステムバスが利用可能なら追加の環境変数は不要で、`XDG_RUNTIME_DIR` やセッションバスも不要です。標準以外のバスを使う構成では既存の wroomd と同じ `DBUS_SYSTEM_BUS_ADDRESS` を渡してください。`--session-bus` は私有バスでの試験専用です。起動スクリプトまたは既存の監視機構で異常終了時の再起動を用意してください。
 
+`bananui-contacts --history` は通話履歴の画面で始まります。不在着信の通知は `org.bananui.CallHistory.desktop`（一覧には出ません）でこれを開きます。
+
 アプリは既存の Wayland セッションで `XDG_RUNTIME_DIR=/run/bananui bananui-contacts` と起動します。必要な `WAYLAND_DISPLAY` などはシェルと同じ値を継承します。
 
 ## 操作

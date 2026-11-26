@@ -458,8 +458,12 @@ static void file_changed(GFileMonitor *m, GFile *file, GFile *other, GFileMonito
 int main(int argc, char **argv)
 {
     setlocale(LC_ALL, "");
-    gboolean session = argc == 2 && g_str_equal(argv[1], "--session-bus");
-    if (argc > 1 && !session) { g_printerr("使い方：bananui-contacts [--session-bus]\n"); return 1; }
+    gboolean session = FALSE, history = FALSE;
+    for (int i = 1; i < argc; i++) {
+        if (g_str_equal(argv[i], "--session-bus")) session = TRUE;
+        else if (g_str_equal(argv[i], "--history")) history = TRUE; /* start on the call history */
+        else { g_printerr("使い方：bananui-contacts [--session-bus] [--history]\n"); return 1; }
+    }
     GError *e = NULL; int lock = store_lock("contacts-app.lock", TRUE, &e);
     if (lock < 0) { g_printerr("電話帳を開始できません。二重起動と保存領域を確認してください\n"); g_clear_error(&e); return 1; }
     app.contacts = g_ptr_array_new_with_free_func((GDestroyNotify)contact_free);
@@ -469,7 +473,7 @@ int main(int argc, char **argv)
     app.wnd = bCreateWindow("電話帳", "org.bananui.Contacts"); if (!app.wnd) return 1;
     bRegisterEventHandler(&app.wnd->keydown, keydown, NULL); bRegisterEventHandler(&app.wnd->redraw, render, NULL);
     bRegisterEventHandler(&app.wnd->closereq, close_requested, NULL);
-    load_contacts(); load_history(); navigate(CONTACTS);
+    load_contacts(); load_history(); navigate(history ? HISTORY : CONTACTS);
     g_autoptr(GFile) dir = g_file_new_for_path(store_dir());
     app.monitor = g_file_monitor_directory(dir, G_FILE_MONITOR_WATCH_MOVES, NULL, NULL);
     if (app.monitor) g_signal_connect(app.monitor, "changed", G_CALLBACK(file_changed), NULL);

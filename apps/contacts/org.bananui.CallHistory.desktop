@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=通話履歴
+Icon=address-book
+Exec=bananui-contacts --history
+StartupWMClass=org.bananui.Contacts
+NoDisplay=true

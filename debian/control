@@ -9,11 +9,15 @@ Rules-Requires-Root: no
 Package: bananui-apps
 Architecture: any
 Depends: ${misc:Depends}, ${shlibs:Depends}
-Description: 携帯電話向けアプリ
- Bananui 携帯電話インターフェース用です。
+Description: keypad phone applications for Bananui
+ Calculator, notes, files, Java ME launcher, video player, camera,
+ contacts, messages and location for Bananui, a user interface for
+ Linux feature phones.
 
 Package: bananui-daemons
 Architecture: any
 Depends: ${misc:Depends}, ${shlibs:Depends}
-Description: 携帯電話向けバックグラウンドサービス
- Bananui 携帯電話インターフェース用です。
+Description: background services for Bananui phone applications
+ SMS storage, call history and location services used by the Bananui
+ messages, contacts and location applications. The SMS and call
+ services talk to a modem daemon over D-Bus.

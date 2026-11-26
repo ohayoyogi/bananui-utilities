@@ -1,5 +1,5 @@
 [Unit]
-Description=Bananui のサービス
+Description=Bananui SMS storage service
 After=dbus.service wroomd.service
 Wants=wroomd.service
 

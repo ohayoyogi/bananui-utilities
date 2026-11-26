@@ -1,5 +1,5 @@
 [Unit]
-Description=Bananui のサービス
+Description=Bananui location service
 After=dbus.service wroomd.service
 Wants=wroomd.service
 

@@ -232,17 +232,26 @@ static int render(void *param, void *data)
     if (app.frame) {
         int fw = cairo_image_surface_get_width(app.frame),
             fh = cairo_image_surface_get_height(app.frame);
+        /* The decoder scales each frame to the fit for the rotation it saw. After a
+         * rotation or a resize while paused, stretch the last frame to the new fit until
+         * the next decoded frame replaces it. */
+        double dw, dh;
+        video_fit(app.pixel_width, app.pixel_height, app.aspect > 0 ? app.aspect : (double)fw / fh,
+                  app.rotate, &dw, &dh);
+        int tw = MAX(1, (int)(app.rotate ? dh : dw)), th = MAX(1, (int)(app.rotate ? dw : dh));
         cairo_save(cr);
         cairo_scale(cr, 1 / sx, 1 / sy);
-        int x = (app.pixel_width - (app.rotate ? fh : fw)) / 2,
-            y = (app.pixel_height - (app.rotate ? fw : fh)) / 2;
+        int x = (app.pixel_width - (app.rotate ? th : tw)) / 2,
+            y = (app.pixel_height - (app.rotate ? tw : th)) / 2;
         if (app.rotate) {
-            cairo_translate(cr, x + fh, y);
+            cairo_translate(cr, x + th, y);
             cairo_rotate(cr, G_PI / 2);
         } else
             cairo_translate(cr, x, y);
+        cairo_scale(cr, (double)tw / fw, (double)th / fh);
         cairo_set_source_surface(cr, app.frame, 0, 0);
-        cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_NEAREST);
+        cairo_pattern_set_filter(cairo_get_source(cr),
+                                 tw == fw && th == fh ? CAIRO_FILTER_NEAREST : CAIRO_FILTER_BILINEAR);
         cairo_paint(cr);
         cairo_restore(cr);
     }

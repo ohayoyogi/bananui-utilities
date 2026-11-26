@@ -1,0 +1,11 @@
+usr/bin/bananui-calculator
+usr/bin/bananui-notes
+usr/bin/bananui-files
+usr/bin/bananui-j2me
+usr/bin/bananui-video
+usr/bin/bananui-camera
+usr/bin/bananui-contacts
+usr/bin/bananui-messages
+usr/bin/bananui-gps
+usr/share/applications/*
+usr/share/bananui/*

@@ -3,3 +3,13 @@
 /subprojects/packagecache/
 __pycache__/
 *.pyc
+
+/debian/.debhelper/
+/debian/debhelper-build-stamp
+/debian/files
+/debian/*.debhelper.log
+/debian/*.substvars
+/debian/tmp/
+/debian/libbananui2-*/
+/debian/bananui-*/
+/obj-*/

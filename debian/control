@@ -1,0 +1,19 @@
+Source: bananui-utilities
+Section: utils
+Priority: optional
+Maintainer: ohayoyogi <77435669+ohayoyogi@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13), meson, pkgconf, libbananui2-dev, libglib2.0-dev, libpango1.0-dev, libgdk-pixbuf-2.0-dev, libavformat-dev, libavcodec-dev, libavutil-dev, libswscale-dev, libswresample-dev, libasound2-dev
+Standards-Version: 4.7.2
+Rules-Requires-Root: no
+
+Package: bananui-apps
+Architecture: any
+Depends: ${misc:Depends}, ${shlibs:Depends}
+Description: 携帯電話向けアプリ
+ Bananui 携帯電話インターフェース用です。
+
+Package: bananui-daemons
+Architecture: any
+Depends: ${misc:Depends}, ${shlibs:Depends}
+Description: 携帯電話向けバックグラウンドサービス
+ Bananui 携帯電話インターフェース用です。

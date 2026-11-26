@@ -1,0 +1,14 @@
+[Unit]
+Description=Bananui のサービス
+After=dbus.service wroomd.service
+Wants=wroomd.service
+
+[Service]
+Type=simple
+
+StateDirectory=bananui
+ExecStart=/usr/bin/bananui-locd --nmea-fifo=/run/bananui/location.nmea
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

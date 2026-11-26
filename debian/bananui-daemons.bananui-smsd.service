@@ -1,0 +1,14 @@
+[Unit]
+Description=Bananui のサービス
+After=dbus.service wroomd.service
+Wants=wroomd.service
+
+[Service]
+Type=simple
+Environment=BANANUI_SMS_DIR=/var/lib/bananui
+StateDirectory=bananui
+ExecStart=/usr/bin/bananui-smsd
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

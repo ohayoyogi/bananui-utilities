@@ -1,0 +1,4 @@
+usr/bin/bananui-smsd
+usr/bin/bananui-calllogd
+usr/bin/bananui-locd
+etc/dbus-1/system.d/*

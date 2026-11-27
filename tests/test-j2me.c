@@ -248,6 +248,15 @@ static void test_operation_args(void)
   g_assert_cmpstr(option(launched, "--midlet"), ==, "3");
   g_assert_null(option(launched, "--app-id"));
   g_assert_null(g_ptr_array_index(launched, launched->len - 1));
+  /* The launcher passes screen and scale on to the VM: they come before --suite. */
+  c.screen = "176x208"; c.scale = "2";
+  g_autoptr(GPtrArray) sized = bu_j2me_build_argv(&c, "run", "42", 1, NULL, &error);
+  g_assert_no_error(error);
+  g_assert_cmpuint(sized->len, ==, 10);
+  g_assert_cmpstr(g_ptr_array_index(sized, 1), ==, "--screen");
+  g_assert_cmpstr(option(sized, "--screen"), ==, "176x208");
+  g_assert_cmpstr(option(sized, "--scale"), ==, "2");
+  c.screen = NULL; c.scale = NULL;
   g_autoptr(GPtrArray) listed = bu_j2me_build_argv(&c, "list", NULL, 0, NULL, &error);
   g_assert_no_error(error);
   g_assert_cmpstr(g_ptr_array_index(listed, 0), ==, c.executable);
@@ -305,9 +314,52 @@ static void test_completion(void)
   g_assert_nonnull(error);
 }
 
+static void write_runtime(const char *body)
+{
+  g_autofree char *dir = g_build_filename(g_get_user_config_dir(), "bananui-utils", NULL);
+  g_autofree char *path = g_build_filename(dir, "runtime.ini", NULL);
+  g_autofree char *text = g_strconcat("[runtime]\nexecutable=/bin/sh\nlib-dir=/\n", body, NULL);
+  g_assert_cmpint(g_mkdir_with_parents(dir, 0700), ==, 0);
+  g_assert_true(g_file_set_contents(path, text, -1, NULL));
+}
+
+/* screen/scale in [runtime], per-suite [app:NAME] overrides, and rejected values. */
+static void test_config_display(void)
+{
+  BuJ2meConfig c = { 0 }, run = { 0 };
+  g_autoptr(GError) error = NULL;
+  write_runtime("scale=fit\nscreen=240x320\n[app:Candy Maze]\nscale=2\n[app:Other]\nscreen=176x208\n");
+  g_assert_true(bu_j2me_config_load(&c, &error));
+  g_assert_no_error(error);
+  bu_j2me_config_for_suite(&c, "Candy Maze", &run);
+  g_assert_cmpstr(run.scale, ==, "2"); g_assert_cmpstr(run.screen, ==, "240x320");
+  bu_j2me_config_clear(&run);
+  bu_j2me_config_for_suite(&c, "Other", &run);
+  g_assert_cmpstr(run.scale, ==, "fit"); g_assert_cmpstr(run.screen, ==, "176x208");
+  bu_j2me_config_clear(&run);
+  bu_j2me_config_for_suite(&c, "Unknown", &run);
+  g_assert_cmpstr(run.scale, ==, "fit"); g_assert_cmpstr(run.screen, ==, "240x320");
+  bu_j2me_config_clear(&run);
+  bu_j2me_config_clear(&c);
+  const char *bad[] = { "scale=0.1\n", "scale=big\n", "screen=240\n", "screen=8x8\n",
+                        "screen=240x320x\n", "[app:X]\nscale=99\n", "[app:X]\nscreen=x\n" };
+  for (guint i = 0; i < G_N_ELEMENTS(bad); i++) {
+    g_clear_error(&error);
+    write_runtime(bad[i]);
+    g_assert_false(bu_j2me_config_load(&c, &error));
+    g_assert_nonnull(error);
+  }
+  g_clear_error(&error);
+  write_runtime("scale=1.5\n");
+  g_assert_true(bu_j2me_config_load(&c, &error));
+  g_assert_cmpstr(c.scale, ==, "1.5");
+  bu_j2me_config_clear(&c);
+}
+
 int main(int argc, char **argv)
 {
-  g_test_init(&argc, &argv, NULL);
+  g_test_init(&argc, &argv, G_TEST_OPTION_ISOLATE_DIRS, NULL);
+  g_test_add_func("/j2me/config/display", test_config_display);
   g_test_add_func("/j2me/list/valid", test_parse_valid);
   g_test_add_func("/j2me/list/incomplete", test_parse_incomplete);
   g_test_add_func("/j2me/process/argv-boundaries", test_argv_boundaries);

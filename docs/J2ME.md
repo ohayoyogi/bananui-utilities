@@ -31,12 +31,22 @@ lib-dir=/absolute/path/to/runtime/lib
 # keymap=/absolute/path/to/kyf31.keymap
 # font=/absolute/path/to/japanese-font.bdf
 # scale=fit
+# screen=240x320
 # launcher=/opt/micromidp/micromidp-launch
+
+# 1 つのアプリだけ変える（グループ名は一覧に出る MIDlet-Name）
+# [app:Candy Maze]
+# screen=240x320
+# scale=2
 ```
 
-`launcher` を指定すると、MIDlet の起動だけを `executable` ではなくこのプログラムに任せます。引数は `--suite ID --midlet ORDINAL` だけで、表示・キー割当て・倍率・保存先はランチャー側が決めます。KYF31 ではシェルの `micromidp-launch` を指定します。こうすると、管理画面から起動した MIDlet も F2 や待受から直接起動した MIDlet と同じ 1 つの VM になります。前の VM は終了してから起動され、終話キーの中断・終了ダイアログも効きます。ランチャーは `data-dir` と同じ suite store を使う必要があります。ランチャー経由で起動した MIDlet は管理画面から独立して動きます。MIDlet の画面に入力先が移ると管理画面は閉じ、15 秒たっても画面が開かないときは理由を表示して残ります。
+`launcher` を指定すると、MIDlet の起動だけを `executable` ではなくこのプログラムに任せます。引数は `--suite ID --midlet ORDINAL` と、指定があれば `--screen` と `--scale` です。表示・キー割当て・保存先はランチャー側が決め、`--screen` と `--scale` はランチャーの既定値のあとに VM へ渡されて優先されます。KYF31 ではシェルの `micromidp-launch` を指定します。こうすると、管理画面から起動した MIDlet も F2 や待受から直接起動した MIDlet と同じ 1 つの VM になります。前の VM は終了してから起動され、終話キーの中断・終了ダイアログも効きます。ランチャーは `data-dir` と同じ suite store を使う必要があります。ランチャー経由で起動した MIDlet は管理画面から独立して動きます。MIDlet の画面に入力先が移ると管理画面は閉じ、15 秒たっても画面が開かないときは理由を表示して残ります。
 
-`scale` は MIDP の画面をウィンドウにどう広げるかで、`integer`（整数倍、micromidp の既定）、`fit`（ウィンドウいっぱい）、`none` から選びます。表示倍率が 2 倍以外だと `integer` では周りに黒い帯が残るので、KYF31 では `fit` にします。
+`scale` は MIDP の画面をウィンドウにどう広げるかで、`integer`（整数倍、micromidp の既定）、`fit`（ウィンドウいっぱい）、`none`（等倍）、または `2` や `1.5` のような倍率から選びます。倍率は MIDP の 1 ピクセルを画面の何ピクセルで描くかで、大きすぎて入らないときはウィンドウに収まるよう縮めます。micromidp は Wayland の小数倍率に対応しているので、画面のピクセルは表示倍率（`shell.ini` の `[display] scale`）をかけた実際の画素です。KYF31（480 ピクセル幅）では 240x320 の MIDlet が `fit` でも `2` でも 480x640 で描かれます。
+
+`screen` は MIDlet から見える画面の大きさ（`幅x高さ`、16〜1024、micromidp の既定は 240x320）です。176x208 などの機種向けに作られた MIDlet はこれを合わせます。
+
+`[app:名前]` のグループは、その名前（一覧に出る MIDlet-Name）のアプリだけ `screen` と `scale` を変えます。書かなかった項目は `[runtime]` の値を使います。
 
 `executable` と `lib-dir` は必須の絶対パスです。`data-dir` と `cache-dir` を省略すると、それぞれ `$XDG_DATA_HOME/bananui-utils/j2me` と `$XDG_CACHE_HOME/bananui-utils/j2me` を使います。ランタイムの画面表示には Wayland を使い、`launcher` がなければ Bananui の画面と同じ `org.bananui.J2ME` app ID で起動します。
 

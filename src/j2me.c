@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "j2me.h"
+#include <stdio.h>
 #include <string.h>
 
 static GQuark j2me_error_quark(void) { return g_quark_from_static_string("bananui-j2me-error"); }
@@ -126,7 +127,41 @@ GPtrArray *bu_j2me_parse_list(const char *output, GError **error)
 void bu_j2me_config_clear(BuJ2meConfig *config)
 {
   g_free(config->executable); g_free(config->lib_dir); g_free(config->data_dir);
-  g_free(config->cache_dir); g_free(config->keymap); g_free(config->font); g_free(config->scale); g_free(config->launcher); memset(config, 0, sizeof(*config));
+  g_free(config->cache_dir); g_free(config->keymap); g_free(config->font); g_free(config->scale); g_free(config->launcher);
+  g_free(config->screen); if (config->apps) g_key_file_unref(config->apps); memset(config, 0, sizeof(*config));
+}
+
+/* micromidp's --scale: integer, fit, none, or a factor from 0.25 to 16 (2, 1.5, ...). */
+static gboolean valid_scale(const char *v)
+{
+  if (g_strv_contains((const char *const[]){"integer", "fit", "none", NULL}, v)) return TRUE;
+  char *end = NULL;
+  double f = g_ascii_strtod(v, &end);
+  return end != v && *end == '\0' && f >= 0.25 && f <= 16;
+}
+
+/* micromidp's --screen: WxH, each 16 to 1024. */
+static gboolean valid_screen(const char *v)
+{
+  guint w, h;
+  char tail;
+  return sscanf(v, "%ux%u%c", &w, &h, &tail) == 2 && w >= 16 && h >= 16 && w <= 1024 && h <= 1024;
+}
+
+void bu_j2me_config_for_suite(const BuJ2meConfig *config, const char *suite_name, BuJ2meConfig *out)
+{
+  memset(out, 0, sizeof(*out));
+  out->executable = g_strdup(config->executable); out->lib_dir = g_strdup(config->lib_dir);
+  out->data_dir = g_strdup(config->data_dir); out->cache_dir = g_strdup(config->cache_dir);
+  out->keymap = g_strdup(config->keymap); out->font = g_strdup(config->font);
+  out->launcher = g_strdup(config->launcher);
+  out->scale = g_strdup(config->scale); out->screen = g_strdup(config->screen);
+  if (!config->apps || !suite_name) return;
+  g_autofree char *group = g_strconcat("app:", suite_name, NULL);
+  g_autofree char *scale = g_key_file_get_string(config->apps, group, "scale", NULL);
+  g_autofree char *screen = g_key_file_get_string(config->apps, group, "screen", NULL);
+  if (scale) { g_free(out->scale); out->scale = g_steal_pointer(&scale); }
+  if (screen) { g_free(out->screen); out->screen = g_steal_pointer(&screen); }
 }
 
 gboolean bu_j2me_check_completion(const char *output, const char *operation,
@@ -186,8 +221,10 @@ gboolean bu_j2me_config_load(BuJ2meConfig *config, GError **error)
   config->cache_dir = g_key_file_get_string(file, "runtime", "cache-dir", NULL);
   config->keymap = g_key_file_get_string(file, "runtime", "keymap", NULL);
   config->font = g_key_file_get_string(file, "runtime", "font", NULL);
-  /* How the MIDP screen fills the window: integer (micromidp's default), fit, none. */
+  /* How the MIDP screen fills the window: integer (micromidp's default), fit, none, or a
+   * factor such as 2 (output pixels per MIDP pixel). */
   config->scale = g_key_file_get_string(file, "runtime", "scale", NULL);
+  config->screen = g_key_file_get_string(file, "runtime", "screen", NULL);
   /* A program that starts the VM for a MIDlet (micromidp-launch), so a MIDlet run from here
    * is the same single VM the shell's end-key dialog drives. */
   config->launcher = g_key_file_get_string(file, "runtime", "launcher", NULL);
@@ -215,9 +252,27 @@ gboolean bu_j2me_config_load(BuJ2meConfig *config, GError **error)
     g_set_error(error, j2me_error_quark(), J2ME_ERROR_CONFIG, "launcher が見つからないか実行できません");
     bu_j2me_config_clear(config); return FALSE;
   }
-  if (config->scale && !g_strv_contains((const char *const[]){"integer", "fit", "none", NULL}, config->scale)) {
-    g_set_error(error, j2me_error_quark(), J2ME_ERROR_CONFIG, "scale は integer、fit、none のどれかです");
+  if (config->scale && !valid_scale(config->scale)) {
+    g_set_error(error, j2me_error_quark(), J2ME_ERROR_CONFIG,
+                "scale は integer、fit、none か、0.25〜16 の倍率です");
     bu_j2me_config_clear(config); return FALSE;
+  }
+  if (config->screen && !valid_screen(config->screen)) {
+    g_set_error(error, j2me_error_quark(), J2ME_ERROR_CONFIG, "screen は 240x320 のような 幅x高さ です");
+    bu_j2me_config_clear(config); return FALSE;
+  }
+  /* [app:MIDlet-Name] groups override screen and scale for one suite. */
+  g_auto(GStrv) groups = g_key_file_get_groups(file, NULL);
+  for (guint i = 0; groups[i]; i++) {
+    if (!g_str_has_prefix(groups[i], "app:")) continue;
+    g_autofree char *scale = g_key_file_get_string(file, groups[i], "scale", NULL);
+    g_autofree char *screen = g_key_file_get_string(file, groups[i], "screen", NULL);
+    if ((scale && !valid_scale(scale)) || (screen && !valid_screen(screen))) {
+      g_set_error(error, j2me_error_quark(), J2ME_ERROR_CONFIG,
+                  "[%s] の screen か scale が正しくありません", groups[i]);
+      bu_j2me_config_clear(config); return FALSE;
+    }
+    if (!config->apps) config->apps = g_key_file_ref(file);
   }
   return TRUE;
 }
@@ -257,7 +312,11 @@ GPtrArray *bu_j2me_build_argv(const BuJ2meConfig *c, const char *operation,
   if (run && c->launcher) {
     /* The launcher owns the VM's options (display, keymap, scale, stores) and ends any VM
      * already running; it must use the same data-dir as the one listed here. */
-    ADD(c->launcher); ADD("--suite"); ADD(suite_id);
+    ADD(c->launcher);
+    /* The launcher passes its arguments on to the VM after its own defaults. */
+    if (c->screen) { ADD("--screen"); ADD(c->screen); }
+    if (c->scale) { ADD("--scale"); ADD(c->scale); }
+    ADD("--suite"); ADD(suite_id);
     ADD("--midlet"); g_ptr_array_add(argv, g_strdup_printf("%u", ordinal));
     g_ptr_array_add(argv, NULL);
     return argv;
@@ -268,6 +327,7 @@ GPtrArray *bu_j2me_build_argv(const BuJ2meConfig *c, const char *operation,
   if (c->keymap) { ADD("--keymap"); ADD(c->keymap); }
   if (c->font) { ADD("--font"); ADD(c->font); }
   if (c->scale) { ADD("--scale"); ADD(c->scale); }
+  if (c->screen && run) { ADD("--screen"); ADD(c->screen); }
   if (list) ADD("--list-suites");
   else if (install) { ADD("--install-only"); ADD(jar_path); }
   else if (remove) { ADD("--remove-suite"); ADD(suite_id); }

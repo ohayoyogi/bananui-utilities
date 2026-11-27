@@ -153,12 +153,16 @@ static void launcher_waited(GObject *src, GAsyncResult *res, gpointer data)
   g_object_unref(src);
 }
 
-static void launch(App *a, Op op, const char *id, guint ordinal, const char *jar)
+static void launch(App *a, Op op, const char *id, guint ordinal, const char *jar, const char *name)
 {
   if (a->op != NONE) { info(a, "処理中です"); return; }
   g_autoptr(GError) e = NULL;
-  GPtrArray *args = bu_j2me_build_argv(&a->config, op == LIST_OP ? "list" : op == INSTALL_OP ? "install" :
+  /* A run takes the suite's own [app:NAME] screen and scale from runtime.ini. */
+  BuJ2meConfig run_config;
+  bu_j2me_config_for_suite(&a->config, op == RUN_OP ? name : NULL, &run_config);
+  GPtrArray *args = bu_j2me_build_argv(&run_config, op == LIST_OP ? "list" : op == INSTALL_OP ? "install" :
                                         op == REMOVE_OP ? "remove" : "run", id, ordinal, jar, &e);
+  bu_j2me_config_clear(&run_config);
   if (!args) { info(a, e->message); return; }
   if (op == RUN_OP && a->config.launcher) {
     GSubprocess *vm = g_subprocess_newv((const char * const *)args->pdata, G_SUBPROCESS_FLAGS_NONE, &e);
@@ -186,7 +190,7 @@ static void launch(App *a, Op op, const char *id, guint ordinal, const char *jar
     g_subprocess_wait_async(a->child, NULL, waited, a);
   }
 }
-static void refresh(App *a) { launch(a, LIST_OP, NULL, 0, NULL); }
+static void refresh(App *a) { launch(a, LIST_OP, NULL, 0, NULL, NULL); }
 
 static int draw(void *event, void *data)
 {
@@ -282,15 +286,15 @@ static int key(void *event, void *data)
     else if (k == XKB_KEY_Return && current(a)) { a->page = DETAIL; a->midlet = 0; }
     else if (k == XKB_KEY_F5 || k == BANANUI_KEY_Pound || k == XKB_KEY_numbersign) refresh(a);
   } else if (a->page == INSTALL) {
-    if (bu_ui_left(k) || k == XKB_KEY_Return) launch(a, INSTALL_OP, NULL, 0, a->jar);
+    if (bu_ui_left(k) || k == XKB_KEY_Return) launch(a, INSTALL_OP, NULL, 0, a->jar, NULL);
   } else if (a->page == DETAIL) {
     BuJ2meSuite *s = current(a);
     if (k == XKB_KEY_Up && a->midlet) a->midlet--;
     else if (k == XKB_KEY_Down && s && a->midlet + 1 < s->midlets->len) a->midlet++;
-    else if (bu_ui_left(k) || k == XKB_KEY_Return) { if (s && s->midlets->len) launch(a, RUN_OP, s->id, ((BuJ2meMidlet *)g_ptr_array_index(s->midlets, a->midlet))->ordinal, NULL); }
+    else if (bu_ui_left(k) || k == XKB_KEY_Return) { if (s && s->midlets->len) launch(a, RUN_OP, s->id, ((BuJ2meMidlet *)g_ptr_array_index(s->midlets, a->midlet))->ordinal, NULL, s->name); }
     else if (k == XKB_KEY_Delete || bu_ui_right(k)) a->page = REMOVE;
   } else if (a->page == REMOVE) {
-    if (bu_ui_left(k) || k == XKB_KEY_Return) { BuJ2meSuite *s = current(a); if (s) launch(a, REMOVE_OP, s->id, 0, NULL); } else a->page = DETAIL;
+    if (bu_ui_left(k) || k == XKB_KEY_Return) { BuJ2meSuite *s = current(a); if (s) launch(a, REMOVE_OP, s->id, 0, NULL, NULL); } else a->page = DETAIL;
   }
   bRequestFrame(a->window); return 0;
 }

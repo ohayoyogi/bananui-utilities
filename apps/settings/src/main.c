@@ -1,6 +1,7 @@
 #include "ui.h"
 #include <bananui/systemsoftkeys.h>
 #include "ini.h"
+#include "audio.h"
 #include "manner.h"
 #include "plugins.h"
 #include <glob.h>
@@ -143,14 +144,6 @@ static gboolean restart_ui(gpointer data)
     if (!sent) { message("再起動できません。電源を入れ直すと反映されます"); refresh(); return G_SOURCE_REMOVE; }
     g_main_loop_quit(app.loop);
     return G_SOURCE_REMOVE;
-}
-static gboolean send_audio(const char *command)
-{
-    int fd = open(env_path("BANANUI_AUDIO_REQUEST", "/run/bananui/audio-request"), O_WRONLY | O_NONBLOCK | O_CLOEXEC);
-    if (fd < 0) return FALSE;
-    struct stat st;
-    gboolean ok = fstat(fd, &st) == 0 && S_ISFIFO(st.st_mode) && write(fd, command, strlen(command)) == (ssize_t)strlen(command);
-    close(fd); return ok;
 }
 static char *shortcut(int key)
 {
@@ -484,11 +477,16 @@ static void refresh(void)
         break;
     case BRIGHTNESS: brightness_rows(); break;
     case VOLUME: {
-        int n = CLAMP(integer(app.audio, "volume", "master", 5), 0, 10);
+        static const char *const labels[] = {"全体の音量", "メディア", "着信音・通知"};
+        for (int i = 0; i < 3; i++) {
+            int n = audio_level(app.audio, i);
+            if (n == 0) row("%s　消音", labels[i]);
+            else row("%s　%d / 10", labels[i], n);
+        }
         GKeyFile *file = load(app.audio);
         gboolean muted = g_key_file_get_boolean(file, "volume", "muted", NULL);
         g_key_file_unref(file);
-        row("全体の音量　%d / 10", n); row("ミュート　%s", muted ? "入" : "切"); break;
+        row("ミュート　%s", muted ? "入" : "切"); break;
     }
     case KEYS:
         for (int i = 0; i < 4; i++) {
@@ -705,20 +703,21 @@ static int keydown(void *param, void *data)
         else if ((app.page == DIM || app.page == BLANK) && sym == XKB_KEY_Return) {
             g_autofree char *v = g_strdup_printf("%d", times[n]);
             if (save(app.shell, "power", app.page == DIM ? "dim-after" : "blank-after", v)) { app.selected = app.page == DIM ? 2 : 3; app.page = DISPLAY; }
-        } else if (app.page == VOLUME) {
-            int v = CLAMP(integer(app.audio, "volume", "master", 5), 0, 10);
-            GKeyFile *file = load(app.audio);
-            gboolean muted = g_key_file_get_boolean(file, "volume", "muted", NULL);
-            g_key_file_unref(file);
-            if (n == 0) v = CLAMP(v + (sym == XKB_KEY_Left ? -1 : 1), 0, 10);
-            else muted = !muted;
-            g_autofree char *value = g_strdup_printf("%d", v);
-            const char *keys[] = {"master", "muted"};
-            const char *values[] = {value, muted ? "true" : "false"};
+        } else if (app.page == VOLUME && (n == 3 || sym != XKB_KEY_Return)) {
+            int value;
+            if (n == 3) {
+                GKeyFile *file = load(app.audio);
+                value = !g_key_file_get_boolean(file, "volume", "muted", NULL);
+                g_key_file_unref(file);
+            } else {
+                int current = audio_level(app.audio, n);
+                value = CLAMP(current + (sym == XKB_KEY_Left ? -1 : 1), 0, 10);
+                if (value == current) { bRequestFrame(app.wnd); return 0; }
+            }
             GError *error = NULL;
-            if (ini_set_many(app.audio, "volume", keys, values, 2, &error)) {
-                g_autofree char *command = n == 0 ? g_strdup_printf("volume %d\n", v) : g_strdup_printf("mute %d\n", muted);
-                message(send_audio(command) ? "音量を変更しました" : "次回起動時に反映");
+            if (audio_save(app.audio, n, value, &error)) {
+                message(audio_send(env_path("BANANUI_AUDIO_REQUEST", "/run/bananui/audio-request"), n, value)
+                    ? "音量を変更しました" : "次回起動時に反映");
             } else { message("保存できません。設定ファイルを確認してください"); g_clear_error(&error); }
         } else if (app.page == KEYS && sym == XKB_KEY_Return) { app.key = n; open_page(ACTIONS); }
         else if (app.page == ACTIONS && sym == XKB_KEY_Return) {
@@ -764,7 +763,7 @@ static int render(void *param, void *data)
         g_autofree char *value = current_scale();
         note = g_strdup_printf("設定値：%s 倍\n決定すると画面を再起動します", value);
     }
-    double bottom = ui_background(app.wnd, app.page == PLUGIN ? app.plugin->title : app.page == PLUGIN_CHOICE ? app.plugin_item->label : titles[app.page], note ? note : app.page == VOLUME && !system_bar ? "←→：変更" : "");
+    double bottom = ui_background(app.wnd, app.page == PLUGIN ? app.plugin->title : app.page == PLUGIN_CHOICE ? app.plugin_item->label : titles[app.page], note ? note : app.page == VOLUME ? "←→：変更" : "");
     if (app.status && *app.status) {
         cairo_t *cr = app.wnd->renderer;
         int h = ui_text_height(cr, app.status, app.wnd->width - 20, 12, FALSE);
@@ -772,7 +771,7 @@ static int render(void *param, void *data)
         cairo_set_source_rgb(cr, .65, .86, .9);
         ui_text(cr, app.status, 10, bottom + 2, app.wnd->width - 20, 12);
     }
-    ui_list(app.wnd, app.rows, app.selected, 48, bottom);
+    ui_list_size(app.wnd, app.rows, app.selected, 48, bottom, app.page == VOLUME ? 12 : 14);
     return 1;
 }
 /* The shell asks the window to close (EndCall ends the app): quit at once. */

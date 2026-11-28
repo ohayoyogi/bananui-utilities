@@ -81,13 +81,13 @@ static inline int ui_baseline(cairo_t *cr, const char *value, int size)
 }
 /* Rows ("heading" or "heading\ndetail") between top and bottom, scrolled to keep the
  * selected one visible. Each row is as tall as its text, plus a little padding. */
-static inline void ui_list_size(bWindow *wnd, GPtrArray *rows, int selected, double top, double bottom, int size)
+static inline void ui_list(bWindow *wnd, GPtrArray *rows, int selected, double top, double bottom)
 {
     cairo_t *cr = wnd->renderer;
     const int pad = 5, gap = 2, width = wnd->width - 26;
-    const int h1 = ui_text_height(cr, "Agあ", width, size, TRUE);
+    const int h1 = ui_text_height(cr, "Agあ", width, 14, TRUE);
     const int h2 = ui_text_height(cr, "Agあ", width, 12, TRUE);
-    const int b1 = ui_baseline(cr, "Agあ", size), b2 = ui_baseline(cr, "Agあ", 12);
+    const int b1 = ui_baseline(cr, "Agあ", 14), b2 = ui_baseline(cr, "Agあ", 12);
     int n = rows->len;
     g_autofree int *height = g_new0(int, MAX(1, n));
     for (int i = 0; i < n; i++)
@@ -114,10 +114,10 @@ static inline void ui_list_size(bWindow *wnd, GPtrArray *rows, int selected, dou
         cairo_rectangle(cr, 5, y, wnd->width - 10, h); cairo_clip(cr);
         if (newline) {
             g_autofree char *heading = g_strndup(value, newline - value);
-            ui_line_at_baseline(cr, heading, 12, y + pad + b1, width, size);
+            ui_line_at_baseline(cr, heading, 12, y + pad + b1, width, 14);
             cairo_set_source_rgb(cr, .7, .8, .86);
             ui_line_at_baseline(cr, newline + 1, 12, y + pad + h1 + 1 + b2, width, 12);
-        } else ui_line_at_baseline(cr, value, 12, y + pad + b1, width, size);
+        } else ui_line_at_baseline(cr, value, 12, y + pad + b1, width, 14);
         cairo_restore(cr);
         y += h + gap;
     }

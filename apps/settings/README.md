@@ -57,10 +57,12 @@ GKeyFile 形式です。`[page]` に必須の `id`, `title`、任意の `after`,
 
 無線 LAN のインターフェースは既定 `wlan0`、環境変数 `BANANUI_WIFI_IFACE` で変更できます。
 
-「音量」では全体、メディア、着信音・通知の音量を 0〜10 で変更し、ミュートを切り替えます。
+「音量」では全体、メディア、着信音・通知の音量を 0〜10 で変更し、ミュートを切り替えます。 音量を変更すると、操作が止まってから短い確認音が鳴ります（消音・ミュート中は鳴りません）。
 `/etc/bananui/audio.ini` の `[volume]` に `master`（既定 5）、`media` と `ring`
 （既定 10）、`muted`（true / false）を保存します。メディアは通常のアプリ音、
 着信音・通知は着信音、SMS 音、アラーム音です。変更時は FIFO
 `/run/bananui/audio-request` にそれぞれ `volume N`、`media N`、`ring N`、
 `mute 0|1` を改行付きで送ります。パスは検証用の環境変数
 `BANANUI_AUDIO_CONFIG` と `BANANUI_AUDIO_REQUEST` で変更できます。
+
+確認音には任意の GSound が必要です。suite の Meson オプション `settings_sound_preview` は既定で `auto` です。

@@ -6,3 +6,4 @@ option('tv', type: 'feature', value: 'disabled', description: 'Build tv applicat
 option('settings', type: 'feature', value: 'auto', description: 'Build settings application')
 
 option('video', type: 'feature', value: 'auto', description: 'Build video application')
+option('settings_sound_preview', type: 'feature', value: 'auto', description: 'Settings volume preview using GSound')

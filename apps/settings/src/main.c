@@ -2,6 +2,7 @@
 #include <bananui/systemsoftkeys.h>
 #include "ini.h"
 #include "audio.h"
+#include "preview.h"
 #include "manner.h"
 #include "plugins.h"
 #include <glob.h>
@@ -25,6 +26,7 @@
 
 enum Page { HOME, DISPLAY, BRIGHTNESS, DIM, BLANK, VOLUME, KEYS, ACTIONS, BATTERY, WIFI, INFO, SLEEP_LID, SLEEP_IDLE, SCALE, CELLULAR, APN, MANNER, PLUGIN, PLUGIN_CHOICE, STANDBY, INPUT };
 static struct {
+    AudioPreview preview;
     bWindow *wnd;
     GMainLoop *loop;
     GPtrArray *rows, *apps, *plugins, *home_pages, *plugin_stack;
@@ -712,12 +714,24 @@ static int keydown(void *param, void *data)
             } else {
                 int current = audio_level(app.audio, n);
                 value = CLAMP(current + (sym == XKB_KEY_Left ? -1 : 1), 0, 10);
-                if (value == current) { bRequestFrame(app.wnd); return 0; }
+                if (value == current) {
+                    if (app.preview.timer && app.preview.row == n) {
+                        GKeyFile *file = load(app.audio);
+                        gboolean muted = g_key_file_get_boolean(file, "volume", "muted", NULL);
+                        g_key_file_unref(file);
+                        preview_schedule(&app.preview, n, value, muted);
+                    }
+                    bRequestFrame(app.wnd); return 0;
+                }
             }
             GError *error = NULL;
             if (audio_save(app.audio, n, value, &error)) {
                 message(audio_send(env_path("BANANUI_AUDIO_REQUEST", "/run/bananui/audio-request"), n, value)
                     ? "音量を変更しました" : "次回起動時に反映");
+                GKeyFile *file = load(app.audio);
+                gboolean muted = g_key_file_get_boolean(file, "volume", "muted", NULL);
+                g_key_file_unref(file);
+                preview_schedule(&app.preview, n, value, muted);
             } else { message("保存できません。設定ファイルを確認してください"); g_clear_error(&error); }
         } else if (app.page == KEYS && sym == XKB_KEY_Return) { app.key = n; open_page(ACTIONS); }
         else if (app.page == ACTIONS && sym == XKB_KEY_Return) {
@@ -790,8 +804,10 @@ static gint compare_apps(gconstpointer a, gconstpointer b)
 {
     return g_utf8_collate(g_app_info_get_display_name(*(GAppInfo *const *)a), g_app_info_get_display_name(*(GAppInfo *const *)b));
 }
-int main(void)
+int main(int argc, char **argv)
 {
+    if (argc == 3 && g_str_equal(argv[1], "--volume-preview")) return preview_child(argv[2]);
+    preview_init(&app.preview);
     signal(SIGPIPE, SIG_IGN);
     app.loop = g_main_loop_new(NULL, FALSE);
     app.rows = g_ptr_array_new_with_free_func(g_free);
@@ -827,6 +843,7 @@ int main(void)
         "org.sigxcpu.Feedback", "/org/sigxcpu/Feedback", "org.sigxcpu.Feedback",
         NULL, feedback_ready, NULL);
     open_page(HOME); g_main_loop_run(app.loop);
+    preview_cancel(&app.preview); g_free(app.preview.executable);
     g_source_remove(timer); g_clear_object(&app.feedback); bDestroyWindow(app.wnd);
     g_main_loop_unref(app.loop); g_ptr_array_unref(app.rows); g_ptr_array_unref(app.apps);
     g_ptr_array_unref(app.home_pages); g_ptr_array_unref(app.plugin_stack); g_ptr_array_unref(app.values); g_ptr_array_unref(app.labels); g_ptr_array_unref(app.plugins);

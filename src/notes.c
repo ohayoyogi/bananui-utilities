@@ -219,6 +219,12 @@ static void queue(App *app, Action action)
   app->deferred = g_idle_add(run_action, app);
 }
 
+static gboolean input_empty(App *app)
+{
+  g_autofree char *text = bGetInputText(app->input);
+  return !text || !*text;
+}
+
 static int keydown(void *event, void *data)
 {
   App *app = data;
@@ -232,8 +238,9 @@ static int keydown(void *event, void *data)
     else if (bu_ui_right(key) || key == XKB_KEY_Delete) queue(app, SHOW_DELETE);
     else if (key == XKB_KEY_BackSpace || key == XKB_KEY_Escape) queue(app, QUIT);
   } else if (app->screen == EDIT) {
-    if (bu_ui_left(key)) queue(app, SAVE);
-    else if (bu_ui_right(key) || key == XKB_KEY_Escape) queue(app, BACK);
+    if (bu_ui_right(key)) queue(app, SAVE);
+    else if (key == XKB_KEY_Escape) queue(app, BACK);
+    else if (key == XKB_KEY_BackSpace && input_empty(app)) queue(app, BACK); /* clear on an empty memo */
     else return 1; /* Shared input widget handles text, Return and navigation. */
   } else {
     if (key == XKB_KEY_Up && app->choice) app->choice--;
@@ -249,8 +256,9 @@ static int render(void *event, void *data)
 {
   App *app = data;
   bWindow *window = app->window;
-  const char *left = app->screen == LIST ? "新規" : app->screen == EDIT ? "保存" : app->screen == CONFLICT ? "別名保存" : app->screen == DELETE_NOTE ? "削除" : "決定";
-  const char *right = app->screen == LIST ? (app->notes->len ? "削除" : "") : app->screen == EDIT ? "一覧" : "戻る";
+  /* The editor leaves the left soft key to the input method (symbol grid). */
+  const char *left = app->screen == LIST ? "新規" : app->screen == EDIT ? "" : app->screen == CONFLICT ? "別名保存" : app->screen == DELETE_NOTE ? "削除" : "決定";
+  const char *right = app->screen == LIST ? (app->notes->len ? "削除" : "") : app->screen == EDIT ? "保存" : "戻る";
   gboolean system_bar = bSetSystemSoftkeys(window, left, right, app->screen == EDIT && app->input->active ? "改行" : "", "");
   cairo_t *cr = window->renderer;
   g_autofree char *subtitle = app->screen == EDIT && app->draft ?
@@ -305,7 +313,7 @@ static int render(void *event, void *data)
   }
   if (system_bar) return 1;
   if (app->screen == LIST) bu_ui_footer(window, "新規", app->notes->len ? "開く" : "", app->notes->len ? "削除" : "");
-  else if (app->screen == EDIT) bu_ui_footer(window, "保存", "改行", "一覧");
+  else if (app->screen == EDIT) bu_ui_footer(window, "", "改行", "保存");
   else bu_ui_footer(window, app->screen == CONFLICT ? "別名保存" : app->screen == DELETE_NOTE ? "削除" : "決定",
     app->screen == DELETE_NOTE ? "削除" : "決定", "戻る");
   return 1;

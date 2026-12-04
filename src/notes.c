@@ -1,12 +1,11 @@
 /* SPDX-License-Identifier: MIT */
 #include "note-store.h"
 #include "ui.h"
+#include "notes-keys.h"
 #include <bananui/systemsoftkeys.h>
 #include <glib-unix.h>
 #include <string.h>
 
-typedef enum { LIST, EDIT, LEAVE, DELETE_NOTE, CONFLICT } Screen;
-typedef enum { NO_ACTION, NEW, OPEN, SAVE, BACK, SHOW_DELETE, CONFIRM, CANCEL, QUIT } Action;
 typedef struct {
   GApplication *application;
   bWindow *window;
@@ -15,7 +14,8 @@ typedef struct {
   BuNoteStore *store;
   GPtrArray *notes;
   BuDraft *draft;
-  Screen screen;
+  Screen screen, delete_return;
+  double view_scroll, view_max;
   Action action;
   guint selected, choice, deferred, draft_timer, message_timer, term, interrupt;
   gboolean loading, draft_blocked, failed;
@@ -86,6 +86,8 @@ static int changed(void *event, void *data)
   return 1;
 }
 
+static int keydown(void *event, void *data);
+
 static void show(App *app, Screen screen)
 {
   if (app->screen == EDIT) {
@@ -103,6 +105,9 @@ static void show(App *app, Screen screen)
     app->loading = FALSE;
     bFocusBox(app->window, app->editor, app->input->box);
     bFocusCard(app->window, app->editor);
+    /* Handle app shortcuts before the widget; navigation still reaches it. */
+    bUnregisterEventHandler(&app->window->keydown, keydown, app);
+    bRegisterEventHandler(&app->window->keydown, keydown, app);
   }
   bRequestFrame(app->window);
 }
@@ -121,7 +126,7 @@ static void refresh_list(App *app)
     }
 }
 
-static void open_editor(App *app, gboolean create)
+static void open_note(App *app, gboolean create)
 {
   if (app->draft_blocked) { message(app, "下書きの保存先を確認してください"); return; }
   BuDraft *draft = g_new0(BuDraft, 1);
@@ -140,7 +145,8 @@ static void open_editor(App *app, gboolean create)
   bSetInputText(app->input, ""); /* Each document opens at its beginning. */
   app->loading = FALSE;
   bu_draft_free(app->draft); app->draft = draft;
-  show(app, EDIT);
+  app->view_scroll = 0;
+  show(app, create ? EDIT : VIEW);
 }
 
 static gboolean save_note(App *app, gboolean copy)
@@ -166,13 +172,18 @@ static gboolean save_note(App *app, gboolean copy)
   return TRUE;
 }
 
-static void discard_and_list(App *app)
+static void discard_changes(App *app)
 {
   g_autoptr(GError) error = NULL;
   if (!bu_note_store_clear_draft(app->store, &error)) { message(app, error->message); return; }
-  show(app, LIST);
-  bu_draft_free(app->draft); app->draft = NULL;
-  refresh_list(app);
+  if (app->draft->etag) {
+    g_free(app->draft->text); app->draft->text = g_strdup(app->draft->original);
+    app->view_scroll = 0; show(app, VIEW);
+  } else {
+    show(app, LIST);
+    bu_draft_free(app->draft); app->draft = NULL;
+    refresh_list(app);
+  }
 }
 
 static gboolean run_action(gpointer data)
@@ -180,20 +191,24 @@ static gboolean run_action(gpointer data)
   App *app = data;
   Action action = app->action;
   app->action = NO_ACTION; app->deferred = 0;
-  if (action == NEW) open_editor(app, TRUE);
-  else if (action == OPEN) open_editor(app, FALSE);
-  else if (action == SAVE) save_note(app, FALSE);
+  if (action == NEW) open_note(app, TRUE);
+  else if (action == OPEN) open_note(app, FALSE);
+  else if (action == EDIT_NOTE) show(app, EDIT);
+  else if (action == SAVE) {
+    if (save_note(app, FALSE)) { refresh_list(app); app->view_scroll = 0; show(app, VIEW); }
+  }
   else if (action == QUIT) {
     if (app->screen == EDIT) capture_text(app);
     if (flush_draft(app)) g_application_quit(app->application);
     else app->window->closing = 0;
   }
-  else if (action == SHOW_DELETE && app->notes->len) show(app, DELETE_NOTE);
+  else if (action == SHOW_DELETE && app->notes->len) { app->delete_return = app->screen; show(app, DELETE_NOTE); }
   else if (action == BACK) {
     if (app->screen == EDIT && dirty(app)) {
       flush_draft(app); app->choice = 0; show(app, LEAVE);
-    } else { show(app, LIST); refresh_list(app); }
-  } else if (action == CANCEL) show(app, app->screen == DELETE_NOTE ? LIST : EDIT);
+    } else if (app->screen == EDIT && app->draft && app->draft->etag) { show(app, VIEW); }
+    else { show(app, LIST); refresh_list(app); }
+  } else if (action == CANCEL) show(app, app->screen == DELETE_NOTE ? app->delete_return : EDIT);
   else if (action == CONFIRM) {
     if (app->screen == DELETE_NOTE) {
       BuNoteSummary *note = g_ptr_array_index(app->notes, app->selected);
@@ -202,10 +217,10 @@ static gboolean run_action(gpointer data)
         show(app, LIST); refresh_list(app); message(app, "ゴミ箱へ移しました");
       } else message(app, error->message);
     } else if (app->screen == CONFLICT) {
-      if (save_note(app, TRUE)) { show(app, LIST); refresh_list(app); }
+      if (save_note(app, TRUE)) { refresh_list(app); app->view_scroll = 0; show(app, VIEW); }
     } else if (app->screen == LEAVE) {
-      if (app->choice == 0) { if (save_note(app, FALSE)) { show(app, LIST); refresh_list(app); } }
-      else if (app->choice == 1) discard_and_list(app);
+      if (app->choice == 0) { if (save_note(app, FALSE)) { refresh_list(app); app->view_scroll = 0; show(app, VIEW); } }
+      else if (app->choice == 1) discard_changes(app);
       else show(app, EDIT);
     }
   }
@@ -229,27 +244,28 @@ static int keydown(void *event, void *data)
 {
   App *app = data;
   xkb_keysym_t key = ((bKeyEvent *)event)->sym;
-  if (key == BANANUI_KEY_EndCall) { queue(app, QUIT); return 0; }
-  if (app->screen == LIST) {
+  gboolean preedit = app->screen == EDIT && app->input->preedit && *app->input->preedit;
+  Action action = notes_key_action(app->screen, key, app->screen == EDIT && input_empty(app), preedit);
+  if (action != NO_ACTION) queue(app, action);
+  else if (app->screen == LIST) {
     if (key == XKB_KEY_Up && app->selected) app->selected--;
     else if (key == XKB_KEY_Down && app->selected + 1 < app->notes->len) app->selected++;
-    else if (bu_ui_left(key)) queue(app, NEW);
-    else if (key == XKB_KEY_Return) queue(app, OPEN);
-    else if (bu_ui_right(key) || key == XKB_KEY_Delete) queue(app, SHOW_DELETE);
-    else if (key == XKB_KEY_BackSpace || key == XKB_KEY_Escape) queue(app, QUIT);
-  } else if (app->screen == EDIT) {
-    if (bu_ui_right(key)) queue(app, SAVE);
-    else if (key == XKB_KEY_Escape) queue(app, BACK);
-    else if (key == XKB_KEY_BackSpace && input_empty(app)) queue(app, BACK); /* clear on an empty memo */
-    else return 1; /* Shared input widget handles text, Return and navigation. */
-  } else {
+  } else if (app->screen == VIEW) {
+    if (key == XKB_KEY_Up) app->view_scroll = MAX(0, app->view_scroll - 1);
+    else if (key == XKB_KEY_Down) app->view_scroll = MIN(app->view_max, app->view_scroll + 1);
+  } else if (app->screen == EDIT) return 1;
+  else {
     if (key == XKB_KEY_Up && app->choice) app->choice--;
     else if (key == XKB_KEY_Down && app->choice < 2) app->choice++;
-    else if (key == XKB_KEY_Return || bu_ui_left(key)) queue(app, CONFIRM);
-    else if (bu_ui_right(key) || key == XKB_KEY_BackSpace || key == XKB_KEY_Escape) queue(app, CANCEL);
   }
   bRequestFrame(app->window);
   return 0;
+}
+
+static int editor_boundary(void *event, void *data)
+{
+  xkb_keysym_t key = ((bKeyEvent *)event)->sym;
+  return key != XKB_KEY_Up && key != XKB_KEY_Down && key != XKB_KEY_Left && key != XKB_KEY_Right;
 }
 
 static int render(void *event, void *data)
@@ -257,16 +273,48 @@ static int render(void *event, void *data)
   App *app = data;
   bWindow *window = app->window;
   /* The editor leaves the left soft key to the input method (symbol grid). */
-  const char *left = app->screen == LIST ? "新規" : app->screen == EDIT ? "" : app->screen == CONFLICT ? "別名保存" : app->screen == DELETE_NOTE ? "削除" : "決定";
-  const char *right = app->screen == LIST ? (app->notes->len ? "削除" : "") : app->screen == EDIT ? "保存" : "戻る";
-  gboolean system_bar = bSetSystemSoftkeys(window, left, right, app->screen == EDIT && app->input->active ? "改行" : "", "");
+  const char *left = app->screen == LIST ? "新規" : app->screen == VIEW ? "削除" : app->screen == EDIT ? "記号" : app->screen == CONFLICT ? "別名保存" : app->screen == DELETE_NOTE ? "削除" : "決定";
+  const char *right = app->screen == LIST ? (app->notes->len ? "削除" : "") : app->screen == VIEW ? "編集" : app->screen == EDIT ? "保存" : "戻る";
+  gboolean system_bar = bSetSystemSoftkeys(window, left, right, "", "");
   cairo_t *cr = window->renderer;
+  BuNoteSummary *selected = app->notes->len ? g_ptr_array_index(app->notes, app->selected) : NULL;
+  g_autoptr(GDateTime) modified = selected ? g_date_time_new_from_unix_local(selected->modified) : NULL;
+  g_autofree char *date = modified ? g_date_time_format(modified, "%Y/%m/%d %H:%M") : g_strdup("");
   g_autofree char *subtitle = app->screen == EDIT && app->draft ?
-    g_strdup_printf("%s · %ld文字", dirty(app) ? "未保存・下書きを自動保存" : "保存済み", g_utf8_strlen(app->draft->text, -1)) :
+    (app->draft->etag ? g_strdup_printf("編集中 · %s", date) : g_strdup("編集中 · 新規")) :
+    app->screen == VIEW ? g_strdup(date) :
     app->screen == LIST ? g_strdup_printf("%u件 · 更新が新しい順", app->notes->len) :
     g_strdup(app->screen == DELETE_NOTE ? "削除の確認" : "保存の確認");
   bu_ui_background(window, "メモ帳", subtitle);
-  if (app->screen == EDIT) bRenderCard(window, app->editor);
+  if (app->screen == EDIT) {
+    cairo_set_source_rgb(cr, .35, .75, 1);
+    cairo_rectangle(cr, 6, 70, window->width - 12, window->height - 132); cairo_fill(cr);
+    bRenderCard(window, app->editor);
+  } else if (app->screen == VIEW) {
+    g_autoptr(PangoLayout) layout = pango_cairo_create_layout(cr);
+    PangoFontDescription *font = pango_font_description_from_string("Noto Sans CJK JP 16px");
+    pango_layout_set_font_description(layout, font); pango_font_description_free(font);
+    pango_layout_set_text(layout, app->draft->text, -1);
+    pango_layout_set_width(layout, (window->width - 32) * PANGO_SCALE);
+    pango_layout_set_wrap(layout, PANGO_WRAP_WORD_CHAR);
+    double viewport = MAX(1, window->height - (system_bar ? 106 : 138));
+    app->view_max = MAX(0, pango_layout_get_line_count(layout) - 1);
+    app->view_scroll = MIN(app->view_scroll, app->view_max);
+    PangoLayoutIter *iter = pango_layout_get_iter(layout);
+    int line = 0, first_y = -1;
+    cairo_set_source_rgb(cr, 1, 1, 1);
+    do {
+      PangoRectangle logical;
+      pango_layout_iter_get_line_extents(iter, NULL, &logical);
+      if (line++ < (int)app->view_scroll) continue;
+      if (first_y < 0) first_y = logical.y;
+      if ((logical.y + logical.height - first_y) / (double)PANGO_SCALE > viewport) break;
+      double baseline = (pango_layout_iter_get_baseline(iter) - first_y) / (double)PANGO_SCALE;
+      cairo_move_to(cr, 16, 72 + baseline);
+      pango_cairo_show_layout_line(cr, pango_layout_iter_get_line_readonly(iter));
+    } while (pango_layout_iter_next_line(iter));
+    pango_layout_iter_free(iter);
+  }
   else if (app->screen == LIST) {
     guint visible = MAX(1, (window->height - (system_bar ? 98 : 130)) / 62);
     guint start = (app->selected / visible) * visible;
@@ -290,20 +338,20 @@ static int render(void *event, void *data)
     cairo_set_source_rgb(cr, 1, 1, 1);
     const char *prompt = app->screen == DELETE_NOTE ? "ゴミ箱へ移しますか？" :
       app->screen == CONFLICT ? "元のメモが変更されています。\n別のメモとして保存しますか？" : "編集内容をどうしますか？";
-    bu_ui_text(cr, prompt, 16, 91, window->width - 32, 16, TRUE, PANGO_ALIGN_LEFT, 3);
+    bu_ui_text(cr, prompt, 16, 82, window->width - 32, 14, TRUE, PANGO_ALIGN_LEFT, 3);
     if (app->screen == DELETE_NOTE && app->notes->len) {
       BuNoteSummary *note = g_ptr_array_index(app->notes, app->selected);
       cairo_set_source_rgb(cr, .68, .84, .93);
       bu_ui_text(cr, note->title, 16, 156, window->width - 32, 14, FALSE, PANGO_ALIGN_LEFT, 2);
     }
     if (app->screen == LEAVE) {
-      const char *choices[] = { "保存して一覧へ", "変更を破棄して一覧へ", "編集を続ける" };
+      const char *choices[] = { "保存する", "変更を破棄する", "編集を続ける" };
       for (guint i = 0; i < 3; i++) {
-        double y = 174 + i * 43;
+        double y = 145 + i * 35;
         cairo_set_source_rgb(cr, i == app->choice ? .17 : .06, i == app->choice ? .37 : .12, i == app->choice ? .49 : .18);
-        cairo_rectangle(cr, 8, y, window->width - 16, 39); cairo_fill(cr);
+        cairo_rectangle(cr, 8, y, window->width - 16, 31); cairo_fill(cr);
         cairo_set_source_rgb(cr, 1, 1, 1);
-        bu_ui_text(cr, choices[i], 16, y + 8, window->width - 32, 14, FALSE, PANGO_ALIGN_LEFT, 1);
+        bu_ui_text(cr, choices[i], 16, y + 5, window->width - 32, 14, FALSE, PANGO_ALIGN_LEFT, 1);
       }
     }
   }
@@ -313,7 +361,8 @@ static int render(void *event, void *data)
   }
   if (system_bar) return 1;
   if (app->screen == LIST) bu_ui_footer(window, "新規", app->notes->len ? "開く" : "", app->notes->len ? "削除" : "");
-  else if (app->screen == EDIT) bu_ui_footer(window, "", "改行", "保存");
+  else if (app->screen == VIEW) bu_ui_footer(window, "削除", "", "編集");
+  else if (app->screen == EDIT) bu_ui_footer(window, "記号", "保存", "保存");
   else bu_ui_footer(window, app->screen == CONFLICT ? "別名保存" : app->screen == DELETE_NOTE ? "削除" : "決定",
     app->screen == DELETE_NOTE ? "削除" : "決定", "戻る");
   return 1;
@@ -346,6 +395,7 @@ static void activate(GApplication *application, App *app)
   if (!app->input) { app->failed = TRUE; g_application_quit(application); return; }
   bAddBox(app->editor->box, app->input->box);
   bRegisterEventHandler(&app->input->change, changed, app);
+  bRegisterEventHandler(&app->editor->keydown, editor_boundary, app);
   bRegisterEventHandler(&app->window->keydown, keydown, app);
   bRegisterEventHandler(&app->window->redraw, render, app);
   refresh_list(app);
@@ -359,7 +409,7 @@ static void activate(GApplication *application, App *app)
     g_autoptr(GFile) old_file = g_file_new_for_path(old_path), new_file = g_file_new_for_path(new_path);
     app->draft_blocked = !g_file_move(old_file, new_file, G_FILE_COPY_NONE, NULL, NULL, NULL, NULL);
     message(app, app->draft_blocked ? "下書きを読み込めません。保存先を確認してください" : "読み込めない下書きを退避しました");
-  } else if (app->draft) { show(app, EDIT); message(app, "編集中の下書きを復元しました"); }
+  } else if (app->draft) { refresh_list(app); show(app, EDIT); message(app, "編集中の下書きを復元しました"); }
   bRegisterEventHandler(&app->window->closereq, close_requested, app);
   bRequestFrame(app->window);
 }

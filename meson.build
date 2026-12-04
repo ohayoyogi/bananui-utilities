@@ -55,3 +55,5 @@ test('video-core', video_core_test)
 if not get_option('video').disabled()
   subdir('apps/video')
 endif
+notes_keys_test = executable('test-notes-keys', 'tests/test-notes-keys.c', dependencies: ui_dep)
+test('notes-key-flow', notes_keys_test)

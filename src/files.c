@@ -98,7 +98,8 @@ static void load_roots(App *app)
 static gboolean jar_file(const char *name)
 {
   g_autofree char *lower = g_ascii_strdown(name, -1);
-  return g_str_has_suffix(lower, ".jar") || g_str_has_suffix(lower, ".jad");
+  return g_str_has_suffix(lower, ".jar") || g_str_has_suffix(lower, ".jad") ||
+         g_str_has_suffix(lower, ".kjx");
 }
 static gboolean swf_file(const char *name)
 {

@@ -7,5 +7,5 @@ Exec=bananui-j2me %U
 Icon=applications-games
 Terminal=false
 Categories=Utility;Game;
-MimeType=application/java-archive;application/x-java-archive;text/vnd.sun.j2me.app-descriptor;
+MimeType=application/java-archive;application/x-java-archive;text/vnd.sun.j2me.app-descriptor;application/x-kddi-kjx;
 StartupWMClass=org.bananui.J2ME

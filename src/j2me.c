@@ -277,6 +277,13 @@ gboolean bu_j2me_config_load(BuJ2meConfig *config, GError **error)
   return TRUE;
 }
 
+gboolean bu_j2me_installable(const char *path)
+{
+  gsize n = path ? strlen(path) : 0;
+  return n >= 4 && (g_ascii_strcasecmp(path + n - 4, ".jar") == 0 ||
+                    g_ascii_strcasecmp(path + n - 4, ".kjx") == 0);
+}
+
 GPtrArray *bu_j2me_build_argv(const BuJ2meConfig *c, const char *operation,
                               const char *suite_id, guint ordinal,
                               const char *jar_path, GError **error)
@@ -298,13 +305,13 @@ GPtrArray *bu_j2me_build_argv(const BuJ2meConfig *c, const char *operation,
   gboolean run = g_strcmp0(operation, "run") == 0;
   gboolean valid = (list && !suite_id && !ordinal && !jar_path) ||
     (install && !suite_id && !ordinal && jar_path && g_path_is_absolute(jar_path) &&
-     strlen(jar_path) >= 4 && g_ascii_strcasecmp(jar_path + strlen(jar_path) - 4, ".jar") == 0 &&
+     bu_j2me_installable(jar_path) &&
      g_file_test(jar_path, G_FILE_TEST_IS_REGULAR)) ||
     ((remove || run) && decimal(suite_id, &id) && id > 0 && !jar_path &&
      ((remove && !ordinal) || (run && ordinal >= 1 && ordinal <= 50)));
   if (!valid) {
     g_set_error(error, j2me_error_quark(), J2ME_ERROR_CONFIG,
-                "操作の引数が不正です。登録にはローカルのJARファイルが必要です");
+                "操作の引数が不正です。登録にはローカルのJARかKJXファイルが必要です");
     return NULL;
   }
   GPtrArray *argv = g_ptr_array_new_with_free_func(g_free);

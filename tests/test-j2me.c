@@ -214,6 +214,15 @@ static void test_operation_args(void)
   g_assert_null(g_ptr_array_index(install, install->len - 1));
   assert_bad_argv(&c, "install", "1", 0, jar);
   assert_bad_argv(&c, "install", NULL, 1, jar);
+  g_autofree char *kjx = g_build_filename(dir, "Game.KJX", NULL);
+  g_assert_true(g_file_set_contents(kjx, "test fixture", -1, &error));
+  g_assert_no_error(error);
+  g_autoptr(GPtrArray) install_kjx = bu_j2me_build_argv(&c, "install", NULL, 0, kjx, &error);
+  g_assert_no_error(error); g_assert_nonnull(install_kjx);
+  g_assert_cmpstr(option(install_kjx, "--install-only"), ==, kjx);
+  g_assert_cmpint(g_remove(kjx), ==, 0);
+  g_assert_true(bu_j2me_installable("/a/b.kjx") && bu_j2me_installable("/a/b.Jar"));
+  g_assert_false(bu_j2me_installable("/a/b.jad") || bu_j2me_installable(".kj") || bu_j2me_installable(NULL));
   for (guint ordinal = 1; ordinal <= 50; ordinal += 49) {
     g_autoptr(GPtrArray) run = bu_j2me_build_argv(&c, "run", "2147483647", ordinal, NULL, &error);
     g_assert_no_error(error); g_assert_nonnull(run);

@@ -229,32 +229,43 @@ static int render(void *param, void *data)
     cairo_surface_get_device_scale(cairo_get_target(cr), &sx, &sy);
     app.pixel_width = MAX(1, (int)round(w->width * sx));
     app.pixel_height = MAX(1, (int)round(w->height * sy));
-    if (app.frame) {
-        int fw = cairo_image_surface_get_width(app.frame),
-            fh = cairo_image_surface_get_height(app.frame);
+    /* Paint the frame without the lock: the decode thread takes it to feed the sound, and
+     * a full-screen paint held it long enough for the pcm to run dry (the sound came in
+     * ~0.1 s bursts with gaps as long). The decoder only swaps app.frame, so a reference
+     * keeps this one alive. */
+    cairo_surface_t *frame = app.frame ? cairo_surface_reference(app.frame) : NULL;
+    int pixel_width = app.pixel_width, pixel_height = app.pixel_height;
+    double aspect = app.aspect;
+    gboolean rotate = app.rotate;
+    g_mutex_unlock(&app.lock);
+    if (frame) {
+        int fw = cairo_image_surface_get_width(frame),
+            fh = cairo_image_surface_get_height(frame);
         /* The decoder scales each frame to the fit for the rotation it saw. After a
          * rotation or a resize while paused, stretch the last frame to the new fit until
          * the next decoded frame replaces it. */
         double dw, dh;
-        video_fit(app.pixel_width, app.pixel_height, app.aspect > 0 ? app.aspect : (double)fw / fh,
-                  app.rotate, &dw, &dh);
-        int tw = MAX(1, (int)(app.rotate ? dh : dw)), th = MAX(1, (int)(app.rotate ? dw : dh));
+        video_fit(pixel_width, pixel_height, aspect > 0 ? aspect : (double)fw / fh,
+                  rotate, &dw, &dh);
+        int tw = MAX(1, (int)(rotate ? dh : dw)), th = MAX(1, (int)(rotate ? dw : dh));
         cairo_save(cr);
         cairo_scale(cr, 1 / sx, 1 / sy);
-        int x = (app.pixel_width - (app.rotate ? th : tw)) / 2,
-            y = (app.pixel_height - (app.rotate ? tw : th)) / 2;
-        if (app.rotate) {
+        int x = (pixel_width - (rotate ? th : tw)) / 2,
+            y = (pixel_height - (rotate ? tw : th)) / 2;
+        if (rotate) {
             cairo_translate(cr, x + th, y);
             cairo_rotate(cr, G_PI / 2);
         } else
             cairo_translate(cr, x, y);
         cairo_scale(cr, (double)tw / fw, (double)th / fh);
-        cairo_set_source_surface(cr, app.frame, 0, 0);
+        cairo_set_source_surface(cr, frame, 0, 0);
         cairo_pattern_set_filter(cairo_get_source(cr),
                                  tw == fw && th == fh ? CAIRO_FILTER_NEAREST : CAIRO_FILTER_BILINEAR);
         cairo_paint(cr);
         cairo_restore(cr);
+        cairo_surface_destroy(frame);
     }
+    g_mutex_lock(&app.lock);
     if (app.error && (!app.warning_until || g_get_monotonic_time() < app.warning_until)) {
         cairo_set_source_rgb(cr, 1, 1, 1);
         ui_text(cr, app.error, 12, w->height / 2, w->width - 24, 14);

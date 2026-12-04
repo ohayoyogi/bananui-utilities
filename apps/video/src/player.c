@@ -118,6 +118,8 @@ static gpointer decode(gpointer data)
     gint64 base = g_get_monotonic_time();
     double basepts = 0, audio_clock = -1;
     gint64 audio_at = 0;
+    /* Seconds of sound queued in the pcm at audio_at. */
+    double audio_queued = 0;
     int16_t *samples = NULL;
     int cap = 0, drain_phase = 0;
     /* drained: the decoders were sent the end-of-stream packet; preview: show one frame
@@ -318,6 +320,7 @@ static gpointer decode(gpointer data)
                         audio_clock =
                             video_audio_clock(pts, f->nb_samples, f->sample_rate, delay, 48000);
                         audio_at = g_get_monotonic_time();
+                        audio_queued = (double)MAX(delay, 0) / 48000;
                         g_mutex_lock(&app.lock);
                         /* The pcm delay wobbles by ~0.1 s; never let the shown time step back
                          * (seeks set the position directly). */
@@ -344,8 +347,16 @@ static gpointer decode(gpointer data)
                     } else {
                         v->skip_loop_filter = AVDISCARD_DEFAULT;
                         v->skip_frame = AVDISCARD_DEFAULT;
-                        if (pts > clock)
-                            g_usleep((gulong)(MIN(pts - clock, 0.2) * 1e6));
+                        double wait = MIN(pts - clock, 0.2);
+                        /* While audio drives the clock this thread also feeds the pcm, which
+                         * holds well under 0.1 s here (the dmix buffer): waiting for a frame
+                         * until the pcm ran dry made the sound crackle. Show the frame early
+                         * rather than let the sound stop. */
+                        if (audio_clock >= 0)
+                            wait = MIN(wait, audio_queued -
+                                                 (g_get_monotonic_time() - audio_at) / 1e6 - 0.03);
+                        if (wait > 0)
+                            g_usleep((gulong)(wait * 1e6));
                         publish_video_frame(&sws, fmt, st, f, pts, audio_clock);
                     }
                 }

@@ -18,7 +18,7 @@ void awake(gboolean on)
     } else
         g_unlink(app.awake);
 }
-static AVCodecContext *decoder(AVStream *st)
+static AVCodecContext *decoder(AVStream *st, gboolean slice_only)
 {
     const AVCodec *c = avcodec_find_decoder(st->codecpar->codec_id);
     if (!c)
@@ -27,6 +27,11 @@ static AVCodecContext *decoder(AVStream *st)
     if (!d)
         return NULL;
     d->thread_count = (int)g_get_num_processors();
+    /* Frame threading hands each picture back thread_count - 1 packets late. When audio
+     * paces the reading, that is 0.2 s at 15 fps (the screen recorder's rate) and every
+     * frame is dropped as late. Slice threads add no delay; the recorder's H.264 is sliced. */
+    if (slice_only)
+        d->thread_type = FF_THREAD_SLICE;
     if (avcodec_parameters_to_context(d, st->codecpar) < 0 || avcodec_open2(d, c, NULL) < 0)
         avcodec_free_context(&d);
     return d;
@@ -128,9 +133,9 @@ static gpointer decode(gpointer data)
     vi = av_find_best_stream(fmt, AVMEDIA_TYPE_VIDEO, -1, -1, NULL, 0);
     ai = av_find_best_stream(fmt, AVMEDIA_TYPE_AUDIO, -1, -1, NULL, 0);
     if (vi >= 0)
-        v = decoder(fmt->streams[vi]);
+        v = decoder(fmt->streams[vi], ai >= 0);
     if (ai >= 0)
-        a = decoder(fmt->streams[ai]);
+        a = decoder(fmt->streams[ai], FALSE);
     if (!v && !a) {
         fail("対応する映像や音声がありません");
         goto end;
@@ -185,11 +190,11 @@ static gpointer decode(gpointer data)
                  * (seen with frame-threaded MPEG-4), so open fresh ones. */
                 if (v) {
                     avcodec_free_context(&v);
-                    v = decoder(fmt->streams[vi]);
+                    v = decoder(fmt->streams[vi], ai >= 0);
                 }
                 if (a) {
                     avcodec_free_context(&a);
-                    a = decoder(fmt->streams[ai]);
+                    a = decoder(fmt->streams[ai], FALSE);
                 }
                 drained = FALSE;
             } else {
